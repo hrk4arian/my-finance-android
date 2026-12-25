@@ -1,22 +1,35 @@
 package com.hrk.myfinance.ui.navigation
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,10 +39,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -46,13 +62,20 @@ import com.hrk.myfinance.ui.screens.auth.LoginSettingsScreen
 import com.hrk.myfinance.ui.screens.ledger.LedgerReportScreen
 import com.hrk.myfinance.ui.screens.portfolio.PortfolioScreen
 import com.hrk.myfinance.ui.screens.register.BankingRegisterScreen
+import com.hrk.myfinance.ui.theme.JetBrainsMono
+import com.hrk.myfinance.ui.theme.PlusJakartaSans
 import kotlinx.coroutines.launch
 
-sealed class TopRoute(val route: String, val label: String, val icon: ImageVector) {
-    data object Accounts : TopRoute("accounts", "Accounts", Icons.Rounded.AccountBalance)
-    data object Ledger : TopRoute("ledger", "Ledger", Icons.AutoMirrored.Rounded.ReceiptLong)
-    data object Portfolio : TopRoute("portfolio", "Portfolio", Icons.Rounded.Assessment)
-    data object Settings : TopRoute("settings", "Settings", Icons.Rounded.Settings)
+sealed class TopRoute(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+) {
+    data object Accounts : TopRoute("accounts", "Accounts", Icons.Rounded.AccountBalance, Icons.Outlined.AccountBalance)
+    data object Ledger : TopRoute("ledger", "Ledger", Icons.AutoMirrored.Rounded.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong)
+    data object Portfolio : TopRoute("portfolio", "Portfolio", Icons.Rounded.Assessment, Icons.Outlined.Assessment)
+    data object Settings : TopRoute("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,45 +93,110 @@ fun MyFinanceNavShell(container: AppContainer) {
     var showSyncSheet by remember { mutableStateOf(false) }
 
     val tabs = listOf(TopRoute.Accounts, TopRoute.Ledger, TopRoute.Portfolio, TopRoute.Settings)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val barSurfaceColor = if (isDark) MaterialTheme.colorScheme.surface else Color.White
+    val hairlineColor = if (isDark) Color(0xFF232F44) else Color(0xFFE5E7EB)
+    val titleColor = if (isDark) MaterialTheme.colorScheme.onSurface else Color(0xFF0F172A)
+    val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF64748B)
+    val dbPillBg = if (isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9)
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("MyFinance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = settings.activeDb,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = barSurfaceColor,
+                        titleContentColor = titleColor,
+                    ),
+                    title = {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "MyFinance",
+                                fontFamily = PlusJakartaSans,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = titleColor,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = dbPillBg,
+                                border = BorderStroke(1.dp, hairlineColor),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Storage,
+                                        contentDescription = null,
+                                        tint = mutedColor,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                    Text(
+                                        text = settings.activeDb,
+                                        fontFamily = JetBrainsMono,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = mutedColor,
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    actions = {
+                        SyncStatusChip(
+                            isOnline = isOnline,
+                            queueItems = queueItems,
+                            onClick = { showSyncSheet = true },
+                            modifier = Modifier.padding(end = 12.dp),
                         )
-                    }
-                },
-                actions = {
-                    SyncStatusChip(
-                        isOnline = isOnline,
-                        queueItems = queueItems,
-                        onClick = { showSyncSheet = true },
-                        modifier = Modifier.padding(end = 12.dp),
-                    )
-                },
-            )
+                    },
+                )
+                HorizontalDivider(color = hairlineColor, thickness = 1.dp)
+            }
         },
         bottomBar = {
-            NavigationBar {
-                tabs.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentRoute == tab.route,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                    )
+            Column {
+                HorizontalDivider(color = hairlineColor, thickness = 1.dp)
+                NavigationBar(
+                    containerColor = barSurfaceColor,
+                    tonalElevation = 0.dp,
+                ) {
+                    tabs.forEach { tab ->
+                        val selected = currentRoute == tab.route
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.startDestinationId) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = tab.label,
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                )
+                            },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = titleColor,
+                                selectedTextColor = titleColor,
+                                indicatorColor = dbPillBg,
+                                unselectedIconColor = mutedColor,
+                                unselectedTextColor = mutedColor,
+                            ),
+                        )
+                    }
                 }
             }
         },

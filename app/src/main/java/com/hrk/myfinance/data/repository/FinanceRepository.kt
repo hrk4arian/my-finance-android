@@ -18,6 +18,7 @@ import com.hrk.myfinance.data.remote.dto.TransactionDto
 import com.hrk.myfinance.domain.MoneyMath
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.util.UUID
 
 class FinanceRepository(
@@ -42,6 +43,14 @@ class FinanceRepository(
 
     fun observeAccountTransactions(dbName: String, accountId: Long): Flow<List<TransactionEntity>> =
         txnDao.observeAccountTransactions(dbName, accountId)
+
+    fun observeAllTransactions(dbName: String): Flow<List<TransactionEntity>> =
+        txnDao.observeAllForDb(dbName)
+
+    fun observeAccountPendingDeltas(dbName: String): Flow<Map<Long, com.hrk.myfinance.data.local.dao.AccountPendingDelta>> =
+        txnDao.observeAccountPendingDeltas(dbName).map { list ->
+            list.associateBy { it.accountId }
+        }
 
     fun observeCategories(dbName: String): Flow<List<CategoryEntity>> =
         lookupDao.observeCategories(dbName)
@@ -354,6 +363,156 @@ class FinanceRepository(
                         targetDb = dbName,
                         operationType = SyncOpType.DELETE_SINGLE,
                         accountId = existing.accountId,
+                        payloadJson = payloadAdapter.toJson(payload),
+                        status = SyncStatus.PENDING,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Edit an existing [S-XXXX] split group atomically.
+     * Coalesces if the entire split group is still an unsynced CREATE_SPLIT_GROUP.
+     */
+    suspend fun enqueueEditSplitGroup(
+        dbName: String,
+        accountId: Long,
+        splitGroupCode: String,
+        updatedPayload: QueuedTransactionPayload,
+    ) {
+        db.withTransaction {
+            val existingRows = txnDao.getSplitGroupRows(dbName, accountId, splitGroupCode)
+            if (existingRows.isEmpty()) return@withTransaction
+
+            val firstClientUuid = existingRows.first().clientUuid
+            val existingQueue = queueDao.getByClientUuid(firstClientUuid)
+            val allUnsynced = existingRows.all { it.serverId == null }
+
+            val linesWithIds = updatedPayload.splitLines.map { line ->
+                if (line.localId.isBlank()) line.copy(localId = UUID.randomUUID().toString()) else line
+            }
+            val keptServerIds = linesWithIds.mapNotNull { it.serverId }.toSet()
+            val removedServerIds = existingRows.mapNotNull { it.serverId }.filter { it !in keptServerIds }
+
+            val targetClientUuid = if (allUnsynced && existingQueue != null &&
+                existingQueue.operationType == SyncOpType.CREATE_SPLIT_GROUP &&
+                existingQueue.status == SyncStatus.PENDING
+            ) {
+                firstClientUuid
+            } else {
+                UUID.randomUUID().toString()
+            }
+
+            val newEntities = linesWithIds.map { line ->
+                val cleanLineMemo = line.memo.trim()
+                val formattedMemo = if (cleanLineMemo.isNotEmpty()) {
+                    "[$splitGroupCode] $cleanLineMemo"
+                } else {
+                    "[$splitGroupCode]"
+                }
+                TransactionEntity(
+                    localId = line.localId,
+                    dbName = dbName,
+                    serverId = line.serverId,
+                    clientUuid = targetClientUuid,
+                    accountId = accountId,
+                    date = updatedPayload.date,
+                    payee = updatedPayload.payee,
+                    category = if (line.isTransfer && !line.targetAccountName.isNullOrBlank()) {
+                        "[${line.targetAccountName.trim()}]"
+                    } else {
+                        line.category
+                    },
+                    tag = line.tag.ifBlank { updatedPayload.tag },
+                    memo = formattedMemo,
+                    parentMemo = updatedPayload.parentMemo,
+                    amount = MoneyMath.round2(line.amount),
+                    splitGroupCode = splitGroupCode,
+                    syncStatus = SyncStatus.PENDING,
+                    localUpdatedAt = System.currentTimeMillis(),
+                )
+            }
+
+            val finalPayload = updatedPayload.copy(
+                splitGroupCode = splitGroupCode,
+                splitLines = linesWithIds,
+                removedServerIds = removedServerIds,
+            )
+
+            // Replace old local rows for this group
+            existingRows.forEach { txnDao.deleteByLocalId(it.localId) }
+            txnDao.upsertAll(newEntities)
+
+            if (targetClientUuid == firstClientUuid && existingQueue != null) {
+                queueDao.update(
+                    existingQueue.copy(
+                        payloadJson = payloadAdapter.toJson(finalPayload),
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            } else {
+                queueDao.insert(
+                    SyncQueueEntity(
+                        clientUuid = targetClientUuid,
+                        targetDb = dbName,
+                        operationType = SyncOpType.UPDATE_SPLIT_GROUP,
+                        accountId = accountId,
+                        splitGroupCode = splitGroupCode,
+                        payloadJson = payloadAdapter.toJson(finalPayload),
+                        status = SyncStatus.PENDING,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Delete an entire [S-XXXX] split group offline.
+     */
+    suspend fun enqueueDeleteSplitGroup(
+        dbName: String,
+        accountId: Long,
+        splitGroupCode: String,
+    ) {
+        db.withTransaction {
+            val existingRows = txnDao.getSplitGroupRows(dbName, accountId, splitGroupCode)
+            if (existingRows.isEmpty()) return@withTransaction
+
+            val serverIds = existingRows.mapNotNull { it.serverId }
+            if (serverIds.isEmpty()) {
+                existingRows.forEach { row ->
+                    txnDao.deleteByLocalId(row.localId)
+                    queueDao.deleteByClientUuid(row.clientUuid)
+                }
+            } else {
+                val deleteClientUuid = UUID.randomUUID().toString()
+                txnDao.upsertAll(
+                    existingRows.map { row ->
+                        row.copy(
+                            clientUuid = deleteClientUuid,
+                            isPendingDelete = true,
+                            syncStatus = SyncStatus.PENDING,
+                            syncError = null,
+                            localUpdatedAt = System.currentTimeMillis(),
+                        )
+                    },
+                )
+                val payload = QueuedTransactionPayload(
+                    accountId = accountId,
+                    accountName = "",
+                    date = existingRows.first().date,
+                    payee = existingRows.first().payee,
+                    splitGroupCode = splitGroupCode,
+                    removedServerIds = serverIds,
+                )
+                queueDao.insert(
+                    SyncQueueEntity(
+                        clientUuid = deleteClientUuid,
+                        targetDb = dbName,
+                        operationType = SyncOpType.DELETE_SPLIT_GROUP,
+                        accountId = accountId,
+                        splitGroupCode = splitGroupCode,
                         payloadJson = payloadAdapter.toJson(payload),
                         status = SyncStatus.PENDING,
                     ),

@@ -87,6 +87,12 @@ interface LookupDao {
     }
 }
 
+data class AccountPendingDelta(
+    val accountId: Long,
+    val netDelta: Double,
+    val pendingCount: Int,
+)
+
 @Dao
 interface TransactionDao {
     @Query(
@@ -97,6 +103,31 @@ interface TransactionDao {
         """
     )
     fun observeAccountTransactions(dbName: String, accountId: Long): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions WHERE dbName = :dbName AND isPendingDelete = 0 ORDER BY date DESC, serverId DESC")
+    fun observeAllForDb(dbName: String): Flow<List<TransactionEntity>>
+
+    @Query(
+        """
+        SELECT accountId,
+               COALESCE(SUM(CASE WHEN syncStatus != 'SYNCED' AND isPendingDelete = 0 THEN amount ELSE 0.0 END), 0.0) -
+               COALESCE(SUM(CASE WHEN isPendingDelete = 1 THEN amount ELSE 0.0 END), 0.0) AS netDelta,
+               COUNT(CASE WHEN syncStatus != 'SYNCED' OR isPendingDelete = 1 THEN 1 END) AS pendingCount
+        FROM transactions
+        WHERE dbName = :dbName
+        GROUP BY accountId
+        """
+    )
+    fun observeAccountPendingDeltas(dbName: String): Flow<List<AccountPendingDelta>>
+
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE dbName = :dbName AND accountId = :accountId AND splitGroupCode = :splitGroupCode AND isPendingDelete = 0
+        ORDER BY serverId ASC, localUpdatedAt ASC
+        """
+    )
+    suspend fun getSplitGroupRows(dbName: String, accountId: Long, splitGroupCode: String): List<TransactionEntity>
 
     @Query(
         """

@@ -5,9 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Assessment
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,21 +30,25 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.hrk.myfinance.AppContainer
 import com.hrk.myfinance.data.preferences.AppSettings
 import com.hrk.myfinance.sync.SyncScheduler
 import com.hrk.myfinance.ui.components.SyncQueueSheet
 import com.hrk.myfinance.ui.components.SyncStatusChip
+import com.hrk.myfinance.ui.screens.accounts.AccountsScreen
 import com.hrk.myfinance.ui.screens.auth.LoginSettingsScreen
+import com.hrk.myfinance.ui.screens.register.BankingRegisterScreen
 import kotlinx.coroutines.launch
 
 sealed class TopRoute(val route: String, val label: String, val icon: ImageVector) {
     data object Accounts : TopRoute("accounts", "Accounts", Icons.Rounded.AccountBalance)
-    data object Ledger : TopRoute("ledger", "Ledger", Icons.Rounded.ReceiptLong)
+    data object Ledger : TopRoute("ledger", "Ledger", Icons.AutoMirrored.Rounded.ReceiptLong)
     data object Portfolio : TopRoute("portfolio", "Portfolio", Icons.Rounded.Assessment)
     data object Settings : TopRoute("settings", "Settings", Icons.Rounded.Settings)
 }
@@ -113,7 +117,27 @@ fun MyFinanceNavShell(container: AppContainer) {
             modifier = Modifier.padding(innerPadding),
         ) {
             composable(TopRoute.Accounts.route) {
-                PlaceholderScreen("Accounts & Register", "Phase 2 will render Accounts, Register & Entry/Split.")
+                AccountsScreen(
+                    container = container,
+                    dbName = settings.activeDb,
+                    isOnline = isOnline,
+                    onOpenAccount = { accountId ->
+                        navController.navigate("register/$accountId")
+                    },
+                )
+            }
+            composable(
+                route = "register/{accountId}",
+                arguments = listOf(navArgument("accountId") { type = NavType.LongType }),
+            ) { backStackEntry ->
+                val accountId = backStackEntry.arguments?.getLong("accountId") ?: return@composable
+                BankingRegisterScreen(
+                    container = container,
+                    dbName = settings.activeDb,
+                    accountId = accountId,
+                    isOnline = isOnline,
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(TopRoute.Ledger.route) {
                 PlaceholderScreen("Unified Ledger", "Phase 3 will render Ledger Report, Details & PDFs.")

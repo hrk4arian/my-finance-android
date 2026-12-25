@@ -200,6 +200,9 @@ interface TransactionDao {
     @Query("DELETE FROM bank_reconcile_lines WHERE dbName = :dbName AND accountId = :accountId")
     suspend fun deleteReconcileLinesForAccount(dbName: String, accountId: Long)
 
+    @Query("SELECT * FROM bank_reconcile_lines WHERE dbName = :dbName AND transactionServerId IN (:txIds) ORDER BY bankTxnDate ASC, serverId ASC")
+    suspend fun getReconcileLinesForTxIds(dbName: String, txIds: List<Long>): List<BankReconcileLineEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertReconcileLines(lines: List<BankReconcileLineEntity>)
 
@@ -308,6 +311,18 @@ interface LedgerCacheDao {
 
     @Query("DELETE FROM ledger_rows WHERE dbName = :dbName AND ledgerName = :ledgerName")
     suspend fun deleteLedgerRows(dbName: String, ledgerName: String)
+
+    @Transaction
+    suspend fun replaceLedgers(dbName: String, items: List<UnifiedLedgerEntity>) {
+        deleteLedgers(dbName)
+        if (items.isNotEmpty()) upsertLedgers(items)
+    }
+
+    @Transaction
+    suspend fun replaceLedgerRows(dbName: String, ledgerName: String, items: List<LedgerRowEntity>) {
+        deleteLedgerRows(dbName, ledgerName)
+        if (items.isNotEmpty()) upsertLedgerRows(items)
+    }
 }
 
 @Dao

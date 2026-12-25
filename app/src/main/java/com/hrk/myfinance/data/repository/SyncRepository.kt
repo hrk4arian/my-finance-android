@@ -260,6 +260,12 @@ class SyncRepository(
         val lineIdMap = mutableMapOf<String, Long>()
 
         for (line in payload.splitLines) {
+            val formattedMemo = if (!payload.splitGroupCode.isNullOrBlank()) {
+                val clean = line.memo.trim()
+                if (clean.isNotEmpty()) "[${payload.splitGroupCode}] $clean" else "[${payload.splitGroupCode}]"
+            } else {
+                line.memo
+            }
             val req = TransactionCreateRequest(
                 accountId = payload.accountId,
                 date = payload.date,
@@ -270,7 +276,7 @@ class SyncRepository(
                     line.category
                 },
                 tag = line.tag.ifBlank { payload.tag },
-                memo = line.memo,
+                memo = formattedMemo,
                 parentMemo = payload.parentMemo,
                 amount = line.amount,
             )

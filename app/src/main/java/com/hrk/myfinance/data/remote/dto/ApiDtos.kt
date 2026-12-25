@@ -173,3 +173,26 @@ data class QueuedTransactionPayload(
     val removedServerIds: List<Long> = emptyList(),
     val localReceiptUris: List<String> = emptyList(),
 )
+
+@JsonClass(generateAdapter = true)
+data class UnifiedLedgerDto(
+    @Json(name = "ledger_name") val ledgerName: String,
+    @Json(name = "ledger_kind") val ledgerKind: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class LedgerReportRowDto(
+    @Json(name = "tx_id") val txId: Long,
+    @Json(name = "tx_date") val txDate: String,
+    @Json(name = "contra_ledger") val contraLedger: String? = "",
+    val category: String? = "",
+    val tag: String? = "",
+    val memo: String? = "",
+    val debit: Double = 0.0,
+    val credit: Double = 0.0,
+    @Json(name = "running_balance") val runningBalance: Double = 0.0,
+    @Json(name = "bank_ref_no") val bankRefNo: String? = null,
+    @Json(name = "bank_ref_nos") val bankRefNos: List<String>? = emptyList(),
+    @Json(name = "reconciled_at") val reconciledAt: String? = null,
+    @Json(name = "is_reconciled") val isReconciled: Boolean = false,
+)

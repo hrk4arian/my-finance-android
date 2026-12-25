@@ -30,6 +30,7 @@ class FinanceRepository(
     private val lookupDao = db.lookupDao()
     private val txnDao = db.transactionDao()
     private val queueDao = db.syncQueueDao()
+    private val ledgerDao = db.ledgerCacheDao()
     private val payloadAdapter = moshi.adapter(QueuedTransactionPayload::class.java)
     private val attachmentListAdapter = moshi.adapter<List<com.hrk.myfinance.data.remote.dto.AttachmentDto>>(
         com.squareup.moshi.Types.newParameterizedType(
@@ -57,6 +58,65 @@ class FinanceRepository(
 
     fun observeTags(dbName: String): Flow<List<TagEntity>> =
         lookupDao.observeTags(dbName)
+
+    fun observeUnifiedLedgers(dbName: String): Flow<List<com.hrk.myfinance.data.local.entity.UnifiedLedgerEntity>> =
+        ledgerDao.observeLedgers(dbName)
+
+    fun observeLedgerRows(dbName: String, ledgerName: String): Flow<List<com.hrk.myfinance.data.local.entity.LedgerRowEntity>> =
+        ledgerDao.observeLedgerRows(dbName, ledgerName)
+
+    suspend fun getReconcileLinesForTransactions(dbName: String, serverIds: List<Long>): List<BankReconcileLineEntity> {
+        if (serverIds.isEmpty()) return emptyList()
+        return txnDao.getReconcileLinesForTxIds(dbName, serverIds)
+    }
+
+    suspend fun refreshUnifiedLedgers(dbName: String): Result<Unit> = runCatching {
+        val res = api.getUnifiedLedgers(dbName)
+        if (!res.isSuccessful) error("Ledgers HTTP ${res.code()}")
+        val items = res.body().orEmpty().map { dto ->
+            com.hrk.myfinance.data.local.entity.UnifiedLedgerEntity(
+                dbName = dbName,
+                ledgerKind = dto.ledgerKind,
+                ledgerName = dto.ledgerName,
+            )
+        }
+        ledgerDao.replaceLedgers(dbName, items)
+    }
+
+    suspend fun refreshLedgerReport(
+        dbName: String,
+        ledgerName: String,
+        startDate: String? = null,
+        endDate: String? = null,
+    ): Result<Unit> = runCatching {
+        val res = api.getLedgerReport(
+            dbName = dbName,
+            name = ledgerName,
+            startDate = startDate?.takeIf { it.isNotBlank() },
+            endDate = endDate?.takeIf { it.isNotBlank() },
+        )
+        if (!res.isSuccessful) error("Ledger report HTTP ${res.code()}")
+        val rows = res.body().orEmpty().mapIndexed { idx, dto ->
+            com.hrk.myfinance.data.local.entity.LedgerRowEntity(
+                localId = "$dbName:$ledgerName:${dto.txId}:$idx",
+                dbName = dbName,
+                ledgerName = ledgerName,
+                txId = dto.txId,
+                txDate = dto.txDate.take(10),
+                contraLedger = dto.contraLedger.orEmpty(),
+                category = dto.category.orEmpty(),
+                tag = dto.tag.orEmpty(),
+                memo = dto.memo.orEmpty(),
+                debit = dto.debit,
+                credit = dto.credit,
+                runningBalance = dto.runningBalance,
+                isReconciled = dto.isReconciled,
+                bankRefNo = dto.bankRefNo,
+                reconciledAt = dto.reconciledAt,
+            )
+        }
+        ledgerDao.replaceLedgerRows(dbName, ledgerName, rows)
+    }
 
     /**
      * Effective account balance = server balance + net delta of local unsynced entries

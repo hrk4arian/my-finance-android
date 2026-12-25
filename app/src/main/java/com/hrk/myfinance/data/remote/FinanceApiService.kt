@@ -5,13 +5,16 @@ import com.hrk.myfinance.data.remote.dto.CategoryDto
 import com.hrk.myfinance.data.remote.dto.CurrencyDto
 import com.hrk.myfinance.data.remote.dto.DeviceVerifyResponse
 import com.hrk.myfinance.data.remote.dto.HealthResponse
+import com.hrk.myfinance.data.remote.dto.LedgerReportRowDto
 import com.hrk.myfinance.data.remote.dto.StatusResponse
 import com.hrk.myfinance.data.remote.dto.TagDto
 import com.hrk.myfinance.data.remote.dto.TransactionCreateRequest
 import com.hrk.myfinance.data.remote.dto.TransactionCreateResponse
 import com.hrk.myfinance.data.remote.dto.TransactionDto
+import com.hrk.myfinance.data.remote.dto.UnifiedLedgerDto
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -101,4 +104,40 @@ interface FinanceApiService {
         @Part("transaction_ids") transactionIds: RequestBody,
         @Part document: MultipartBody.Part,
     ): Response<StatusResponse>
+
+    @GET("/ledgers")
+    suspend fun getUnifiedLedgers(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<List<UnifiedLedgerDto>>
+
+    @GET("/reports/ledger")
+    suspend fun getLedgerReport(
+        @Header("X-Database-Name") dbName: String,
+        @Query("name") name: String,
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null,
+    ): Response<List<LedgerReportRowDto>>
+
+    @GET("/reports/account-ledger/pdf")
+    suspend fun downloadAccountLedgerPdf(
+        @Header("X-Database-Name") dbName: String,
+        @Query("db") dbQuery: String,
+        @Query("account_name") accountName: String? = null,
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null,
+        @Query("member") member: String? = null,
+        @Query("search") search: String? = null,
+        @Query("view_mode") viewMode: String = "net_expense",
+    ): Response<ResponseBody>
+
+    @GET("/reports/banking-register/pdf")
+    suspend fun downloadBankingRegisterPdf(
+        @Header("X-Database-Name") dbName: String,
+        @Query("account_id") accountId: Long,
+        @Query("db") dbQuery: String,
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null,
+        @Query("search") search: String? = null,
+        @Query("bw") bw: Boolean = true,
+    ): Response<ResponseBody>
 }

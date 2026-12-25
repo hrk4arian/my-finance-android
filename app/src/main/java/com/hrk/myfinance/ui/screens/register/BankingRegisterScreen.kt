@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,10 +60,13 @@ import com.hrk.myfinance.data.local.entity.SyncStatus
 import com.hrk.myfinance.data.local.entity.TransactionEntity
 import com.hrk.myfinance.domain.MoneyMath
 import com.hrk.myfinance.domain.SplitMath
+import com.hrk.myfinance.ui.components.TransactionDetailsModel
+import com.hrk.myfinance.ui.components.TransactionDetailsSheet
 import com.hrk.myfinance.ui.screens.accounts.formatCurrency
 import com.hrk.myfinance.ui.screens.entry.BankingEntrySheet
 import com.hrk.myfinance.ui.screens.entry.EntryTarget
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 
 enum class RegisterFilterChip(val label: String) {
@@ -100,6 +105,7 @@ fun BankingRegisterScreen(
     isOnline: Boolean,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val accounts by container.financeRepository.observeAccounts(dbName).collectAsState(initial = emptyList())
     val account: AccountEntity? = remember(accounts, accountId) { accounts.firstOrNull { it.id == accountId } }
@@ -114,9 +120,11 @@ fun BankingRegisterScreen(
     val expandedSplits = remember { mutableStateMapOf<String, Boolean>() }
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshError by remember { mutableStateOf<String?>(null) }
-    var previewItem by remember { mutableStateOf<RegisterRowItem?>(null) }
+    var detailsModel by remember { mutableStateOf<TransactionDetailsModel?>(null) }
+    var detailsEditAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var entryTarget by remember { mutableStateOf<EntryTarget?>(null) }
     var guardMessage by remember { mutableStateOf<String?>(null) }
+    var pdfActionFile by remember { mutableStateOf<File?>(null) }
 
     LaunchedEffect(dbName, accountId, isOnline) {
         if (isOnline && rawTxns.isEmpty()) {
@@ -190,6 +198,27 @@ fun BankingRegisterScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                val res = container.pdfCacheRepository.fetchOrGetCachedRegisterPdf(
+                                    dbName = dbName,
+                                    accountId = accountId,
+                                    accountName = account?.name ?: "Account_$accountId",
+                                    startDate = null,
+                                    endDate = null,
+                                    search = searchQuery.takeIf { it.isNotBlank() },
+                                    bw = true,
+                                )
+                                res.onSuccess { file -> pdfActionFile = file }
+                                    .onFailure { err -> refreshError = err.message }
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Register PDF")
                     }
                 },
             )
@@ -282,7 +311,60 @@ fun BankingRegisterScreen(
                                         expandedSplits[code] = !(expandedSplits[code] ?: false)
                                     }
                                 },
-                                onCardTap = { previewItem = item },
+                                onCardTap = {
+                                    scope.launch {
+                                        val serverIds = if (item.isGroup) {
+                                            item.subTxns.mapNotNull { it.serverId }
+                                        } else {
+                                            listOfNotNull(item.singleTxn?.serverId)
+                                        }
+                                        val recLines = container.financeRepository.getReconcileLinesForTransactions(dbName, serverIds)
+                                        val firstSub = item.subTxns.firstOrNull()
+                                        val src = item.singleTxn ?: firstSub
+                                        val distinctRefs = (
+                                            listOfNotNull(src?.bankRefNo) +
+                                                item.subTxns.mapNotNull { it.bankRefNo } +
+                                                recLines.mapNotNull { it.bankRefNo }
+                                            ).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
+                                        detailsEditAction = {
+                                            val acc = account
+                                            if (acc != null) {
+                                                val guard = checkEditGuard(item, acc)
+                                                if (guard != null) {
+                                                    guardMessage = guard
+                                                } else if (item.isGroup && item.splitGroupCode != null) {
+                                                    entryTarget = EntryTarget.EditSplit(acc, item.splitGroupCode, item.subTxns)
+                                                } else if (item.singleTxn != null) {
+                                                    entryTarget = EntryTarget.EditSingle(acc, item.singleTxn)
+                                                }
+                                            }
+                                        }
+                                        detailsModel = TransactionDetailsModel(
+                                            serverId = src?.serverId,
+                                            accountName = account?.name ?: "Account #$accountId",
+                                            date = item.date,
+                                            payee = item.payee,
+                                            category = item.category,
+                                            tag = item.tag,
+                                            memo = item.memo,
+                                            parentMemo = item.parentMemo,
+                                            amount = item.amount,
+                                            currencySymbol = currencySym,
+                                            runningBalance = item.runningBalance,
+                                            splitId = item.splitGroupCode?.removePrefix("S-"),
+                                            subTxns = item.subTxns,
+                                            isReconciled = item.isReconciled || distinctRefs.isNotEmpty() || recLines.isNotEmpty(),
+                                            bankRefNo = distinctRefs.joinToString(", ").ifBlank { null },
+                                            bankNarration = src?.bankNarration ?: item.subTxns.firstNotNullOfOrNull { it.bankNarration },
+                                            bankValueDate = src?.bankValueDate ?: item.subTxns.firstNotNullOfOrNull { it.bankValueDate },
+                                            reconciledAt = src?.reconciledAt ?: item.subTxns.firstNotNullOfOrNull { it.reconciledAt },
+                                            reconcileLines = recLines,
+                                            syncStatus = item.syncStatus,
+                                            syncError = item.syncError,
+                                        )
+                                    }
+                                },
                                 onEditTap = {
                                     val acc = account ?: return@RegisterTransactionCard
                                     val guard = checkEditGuard(item, acc)
@@ -302,25 +384,34 @@ fun BankingRegisterScreen(
         }
     }
 
-    previewItem?.let { item ->
+    detailsModel?.let { model ->
+        TransactionDetailsSheet(
+            model = model,
+            onDismiss = { detailsModel = null },
+            onEdit = detailsEditAction,
+        )
+    }
+
+    pdfActionFile?.let { file ->
         AlertDialog(
-            onDismissRequest = { previewItem = null },
-            title = { Text(item.payee.ifBlank { "Transaction Details" }) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Date: ${item.date}", style = MaterialTheme.typography.bodySmall)
-                    Text("Amount: ${formatCurrency(currencySym, item.amount)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                    Text("Category: ${item.category.ifBlank { "Uncategorized" }}", style = MaterialTheme.typography.bodySmall)
-                    if (item.tag.isNotBlank()) Text("Tag: ${item.tag}", style = MaterialTheme.typography.bodySmall)
-                    if (item.memo.isNotBlank()) Text("Memo: ${item.memo}", style = MaterialTheme.typography.bodySmall)
-                    Text("Status: ${if (item.isReconciled) "Reconciled" else "Unreconciled"} • Sync: ${item.syncStatus}", style = MaterialTheme.typography.labelSmall)
-                    if (!item.syncError.isNullOrBlank()) {
-                        Text("Sync Error: ${item.syncError}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            },
+            onDismissRequest = { pdfActionFile = null },
+            title = { Text("Register PDF Ready") },
+            text = { Text(file.name) },
             confirmButton = {
-                TextButton(onClick = { previewItem = null }) { Text("Close") }
+                TextButton(
+                    onClick = {
+                        context.startActivity(container.pdfCacheRepository.openPdf(file))
+                        pdfActionFile = null
+                    },
+                ) { Text("Open") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        context.startActivity(container.pdfCacheRepository.sharePdf(file, "Share Register PDF"))
+                        pdfActionFile = null
+                    },
+                ) { Text("Share") }
             },
         )
     }

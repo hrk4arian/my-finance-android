@@ -1,6 +1,5 @@
 package com.hrk.myfinance.ui.screens.portfolio
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -24,33 +23,29 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +55,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,9 +65,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,78 +78,32 @@ import com.hrk.myfinance.domain.AllocationSlice
 import com.hrk.myfinance.domain.AssetGroupBucket
 import com.hrk.myfinance.domain.MemberInvestmentChip
 import com.hrk.myfinance.domain.PortfolioCalculator
-import com.hrk.myfinance.domain.PortfolioHoldingRow
 import com.hrk.myfinance.domain.PortfolioSummaryTotals
 import com.hrk.myfinance.ui.components.AllocationDonutChartSection
+import com.hrk.myfinance.ui.components.PortfolioLoadingSkeleton
 import com.hrk.myfinance.ui.components.assetClassAccentColor
+import com.hrk.myfinance.ui.theme.InfoCyan
+import com.hrk.myfinance.ui.theme.JetBrainsMono
+import com.hrk.myfinance.ui.theme.NegativeBg
+import com.hrk.myfinance.ui.theme.NegativeRed
+import com.hrk.myfinance.ui.theme.PortfolioEmeraldBright
+import com.hrk.myfinance.ui.theme.PortfolioEmeraldContainer
+import com.hrk.myfinance.ui.theme.PortfolioEmeraldPrimary
+import com.hrk.myfinance.ui.theme.PortfolioPalette
+import com.hrk.myfinance.ui.theme.PortfolioTypography
+import com.hrk.myfinance.ui.theme.PositiveBg
+import com.hrk.myfinance.ui.theme.WarningAmber
+import com.hrk.myfinance.ui.theme.WarningBg
+import com.hrk.myfinance.ui.theme.rememberPortfolioPalette
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val EmeraldPrimary = Color(0xFF10B981)
-private val EmeraldBright = Color(0xFF34D399)
-private val EmeraldContainer = Color(0xFF064E3B)
-private val PositiveGreen = Color(0xFF10B981)
-private val PositiveBg = Color(0x1F10B981)
-private val NegativeRed = Color(0xFFF87171)
-private val NegativeBg = Color(0x1FEF4444)
-private val WarningAmber = Color(0xFFFBBF24)
-private val WarningBg = Color(0x1FF59E0B)
-private val InfoCyan = Color(0xFF22D3EE)
-
-private data class PortfolioPalette(
-    val isDark: Boolean,
-    val screenBg: Color,
-    val cardBg: Color,
-    val elevatedBg: Color,
-    val higherBg: Color,
-    val subtleBorder: Color,
-    val highlightBorder: Color,
-    val textPrimary: Color,
-    val textSecondary: Color,
-    val textMuted: Color,
-    val positiveText: Color,
-    val negativeText: Color,
-)
-
-@Composable
-private fun rememberPortfolioPalette(): PortfolioPalette {
-    val colorScheme = MaterialTheme.colorScheme
-    val isDark = colorScheme.background.luminance() < 0.5f
-    return remember(isDark, colorScheme) {
-        if (isDark) {
-            PortfolioPalette(
-                isDark = true,
-                screenBg = Color(0xFF0D1117),
-                cardBg = Color(0xFF121824),
-                elevatedBg = Color(0xFF172030),
-                higherBg = Color(0xFF1E293B),
-                subtleBorder = Color(0xFF232F44),
-                highlightBorder = Color(0xFF2D3E58),
-                textPrimary = Color(0xFFF1F5F9),
-                textSecondary = Color(0xFF94A3B8),
-                textMuted = Color(0xFF64748B),
-                positiveText = PositiveGreen,
-                negativeText = NegativeRed,
-            )
-        } else {
-            PortfolioPalette(
-                isDark = false,
-                screenBg = colorScheme.background,
-                cardBg = colorScheme.surface,
-                elevatedBg = colorScheme.surfaceContainerLow,
-                higherBg = colorScheme.surfaceContainer,
-                subtleBorder = colorScheme.outlineVariant,
-                highlightBorder = colorScheme.outline,
-                textPrimary = colorScheme.onSurface,
-                textSecondary = colorScheme.onSurfaceVariant,
-                textMuted = colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                positiveText = Color(0xFF059669),
-                negativeText = Color(0xFFDC2626),
-            )
-        }
-    }
+private enum class PortfolioSubTab(val label: String) {
+    OVERVIEW("Overview"),
+    HOLDINGS("Holdings"),
+    ANALYTICS("Analytics"),
 }
 
 private enum class HeroTimeframe(val label: String, val supported: Boolean) {
@@ -167,7 +115,6 @@ private enum class HeroTimeframe(val label: String, val supported: Boolean) {
     ALL("ALL", true),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PortfolioScreen(
     container: AppContainer,
@@ -175,6 +122,31 @@ fun PortfolioScreen(
     isOnline: Boolean,
     queueItems: List<SyncQueueEntity> = emptyList(),
     onOpenSyncQueue: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme,
+        typography = PortfolioTypography,
+    ) {
+        PortfolioScreenContent(
+            container = container,
+            dbName = dbName,
+            isOnline = isOnline,
+            queueItems = queueItems,
+            onOpenSyncQueue = onOpenSyncQueue,
+            modifier = modifier,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PortfolioScreenContent(
+    container: AppContainer,
+    dbName: String,
+    isOnline: Boolean,
+    queueItems: List<SyncQueueEntity>,
+    onOpenSyncQueue: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = rememberPortfolioPalette()
@@ -185,16 +157,14 @@ fun PortfolioScreen(
     val lastSyncAt by container.portfolioRepository.observeLastSyncAt(dbName).collectAsState(initial = null)
     val serverXirr by container.portfolioRepository.observePortfolioXirr(dbName).collectAsState(initial = null)
 
+    var subTab by rememberSaveable { mutableStateOf(PortfolioSubTab.OVERVIEW) }
+    var activeDetailGroup by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedAssetClass by remember { mutableStateOf<String?>(null) }
     var memberFilter by remember { mutableStateOf("ALL") }
-    var isSummaryMode by remember { mutableStateOf(true) }
     var selectedTimeframe by remember { mutableStateOf(HeroTimeframe.ALL) }
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshError by remember { mutableStateOf<String?>(null) }
-    var selectedHolding by remember { mutableStateOf<PortfolioHoldingRow?>(null) }
-    var showAllocationDetailsSheet by remember { mutableStateOf(false) }
     var selectedIndexPos by remember { mutableIntStateOf(0) }
-    var expandedGroups by remember { mutableStateOf<Set<String>>(setOf("Equity", "Mutual Funds")) }
 
     LaunchedEffect(dbName, isOnline) {
         if (isOnline && holdings.isEmpty()) {
@@ -211,27 +181,19 @@ fun PortfolioScreen(
     val allocationSlices = remember(holdings, memberFilter) {
         PortfolioCalculator.computeAllocationSlices(holdings, memberFilter = memberFilter)
     }
-    val (summary, rows) = remember(holdings, selectedAssetClass, memberFilter, isSummaryMode, serverXirr) {
+    val (summary, rows) = remember(holdings, selectedAssetClass, memberFilter, serverXirr) {
         PortfolioCalculator.compute(
             holdings = holdings,
             assetClassFilter = selectedAssetClass ?: "ALL",
             memberFilter = memberFilter,
             accountFilter = "ALL",
-            isSummaryMode = isSummaryMode,
+            isSummaryMode = false,
             serverPortfolioXirr = serverXirr,
         )
     }
     val assetGroups = remember(rows) {
         PortfolioCalculator.computeAssetGroups(rows)
     }
-
-    LaunchedEffect(assetGroups) {
-        if (assetGroups.isNotEmpty() && expandedGroups.none { k -> assetGroups.any { it.groupKey == k } }) {
-            expandedGroups = setOf(assetGroups.first().groupKey)
-        }
-    }
-
-    val isFiltered = memberFilter != "ALL" || selectedAssetClass != null
 
     val triggerPullRefresh: () -> Unit = {
         scope.launch {
@@ -261,290 +223,304 @@ fun PortfolioScreen(
         }
     }
 
-    Box(
+    if (activeDetailGroup != null) {
+        val memberFilteredHoldings = remember(holdings, memberFilter) {
+            if (memberFilter == "ALL") {
+                holdings
+            } else {
+                holdings.filter { it.member.trim().ifEmpty { "Unassigned" } == memberFilter }
+            }
+        }
+        PortfolioGroupDetailScreen(
+            assetGroup = activeDetailGroup!!,
+            groupTitle = activeDetailGroup!!,
+            holdings = memberFilteredHoldings,
+            isLiveUpdating = isRefreshing,
+            onTriggerLiveUpdate = triggerLivePriceRefresh,
+            onNavigateBack = { activeDetailGroup = null },
+            palette = palette,
+            modifier = modifier,
+        )
+        return
+    }
+
+    val isFiltered = memberFilter != "ALL" || selectedAssetClass != null
+
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(palette.screenBg),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = triggerPullRefresh,
-            modifier = Modifier.fillMaxSize(),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 720.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                item(key = "header") {
-                    PortfolioTopHeader(
-                        isOnline = isOnline,
-                        isRefreshing = isRefreshing,
-                        dbName = dbName,
-                        queueItems = queueItems,
-                        indices = indices,
-                        selectedIndexPos = selectedIndexPos,
-                        onSelectIndex = { selectedIndexPos = it },
-                        onRefreshClick = triggerLivePriceRefresh,
-                        onOpenSyncQueue = onOpenSyncQueue,
-                        palette = palette,
-                    )
-                }
+            PortfolioTopHeader(
+                isOnline = isOnline,
+                isRefreshing = isRefreshing,
+                dbName = dbName,
+                queueItems = queueItems,
+                indices = indices,
+                selectedIndexPos = selectedIndexPos,
+                onSelectIndex = { selectedIndexPos = it },
+                onRefreshClick = triggerLivePriceRefresh,
+                onOpenSyncQueue = onOpenSyncQueue,
+                palette = palette,
+            )
 
-                if (!isOnline || lastSyncAt != null || refreshError != null) {
-                    item(key = "status_banner") {
-                        OfflineAndFreshnessBanner(
-                            isOnline = isOnline,
-                            lastSyncAt = lastSyncAt,
-                            errorMessage = refreshError,
+            PortfolioSubTabBar(
+                activeTab = subTab,
+                onSelectTab = { subTab = it },
+                palette = palette,
+            )
+        }
+
+        when (subTab) {
+            PortfolioSubTab.OVERVIEW -> {
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = triggerPullRefresh,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (isRefreshing && holdings.isEmpty()) {
+                        PortfolioLoadingSkeleton(
                             palette = palette,
+                            modifier = Modifier.widthIn(max = 720.dp),
                         )
-                    }
-                }
-
-                item(key = "hero_card") {
-                    HeroInvestmentCard(
-                        summary = summary,
-                        selectedTimeframe = selectedTimeframe,
-                        onSelectTimeframe = { selectedTimeframe = it },
-                        isFiltered = isFiltered,
-                        activeFilterLabel = buildList {
-                            if (memberFilter != "ALL") add(memberFilter)
-                            if (selectedAssetClass != null) add(selectedAssetClass!!)
-                        }.joinToString(" • "),
-                    )
-                }
-
-                if (memberChips.isNotEmpty()) {
-                    item(key = "member_strip") {
-                        MemberFilterChipsRow(
-                            chips = memberChips,
-                            selectedMember = memberFilter,
-                            onSelectMember = { memberFilter = it },
-                            palette = palette,
-                        )
-                    }
-                }
-
-                if (allocationSlices.isNotEmpty()) {
-                    item(key = "allocation_card") {
-                        AssetAllocationCard(
-                            slices = allocationSlices,
-                            totalValue = allocationSlices.sumOf { it.amount },
-                            selectedKey = selectedAssetClass,
-                            onSliceSelected = { selectedAssetClass = it },
-                            onViewDetailsClick = { showAllocationDetailsSheet = true },
-                            palette = palette,
-                        )
-                    }
-                }
-
-                item(key = "groups_header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter,
                         ) {
-                            Text(
-                                text = "Asset Groups & Holdings",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = palette.textPrimary,
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = palette.elevatedBg,
-                                border = BorderStroke(1.dp, palette.subtleBorder),
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .widthIn(max = 720.dp),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
                             ) {
-                                Text(
-                                    text = "${assetGroups.size} groups",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textSecondary,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                )
-                            }
-                        }
+                                if (!isOnline || lastSyncAt != null || refreshError != null) {
+                                    item(key = "status_banner") {
+                                        OfflineAndFreshnessBanner(
+                                            isOnline = isOnline,
+                                            lastSyncAt = lastSyncAt,
+                                            errorMessage = refreshError,
+                                            palette = palette,
+                                        )
+                                    }
+                                }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (isFiltered) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = NegativeBg,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            selectedAssetClass = null
-                                            memberFilter = "ALL"
-                                        },
-                                ) {
-                                    Text(
-                                        text = "Clear",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = palette.negativeText,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                item(key = "hero_card") {
+                                    HeroInvestmentCard(
+                                        summary = summary,
+                                        selectedTimeframe = selectedTimeframe,
+                                        onSelectTimeframe = { selectedTimeframe = it },
+                                        isFiltered = isFiltered,
+                                        activeFilterLabel = buildList {
+                                            if (memberFilter != "ALL") add(memberFilter)
+                                            if (selectedAssetClass != null) add(selectedAssetClass!!)
+                                        }.joinToString(" • "),
                                     )
                                 }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSummaryMode) EmeraldContainer.copy(alpha = if (palette.isDark) 0.9f else 0.14f) else palette.elevatedBg,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSummaryMode) EmeraldPrimary.copy(alpha = 0.5f) else palette.subtleBorder,
-                                ),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { isSummaryMode = !isSummaryMode },
-                            ) {
-                                Text(
-                                    text = if (isSummaryMode) "Summary" else "Detailed",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (isSummaryMode) EmeraldBright else palette.textSecondary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                    }
-                }
 
-                if (assetGroups.isEmpty()) {
-                    item(key = "empty_state") {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = palette.cardBg,
-                            border = BorderStroke(1.dp, palette.subtleBorder),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "No investment holdings match the active filter",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = palette.textPrimary,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Text(
-                                    text = if (isOnline) "Pull down or tap refresh to fetch latest consolidated holdings." else "Connect to your finance-api server to sync investment holdings.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.textSecondary,
-                                    textAlign = TextAlign.Center,
-                                )
+                                if (memberChips.isNotEmpty()) {
+                                    item(key = "member_strip") {
+                                        MemberFilterChipsRow(
+                                            chips = memberChips,
+                                            selectedMember = memberFilter,
+                                            onSelectMember = { memberFilter = it },
+                                            palette = palette,
+                                        )
+                                    }
+                                }
+
+                                if (allocationSlices.isNotEmpty()) {
+                                    item(key = "allocation_card") {
+                                        AssetAllocationCard(
+                                            slices = allocationSlices,
+                                            totalValue = allocationSlices.sumOf { it.amount },
+                                            selectedKey = selectedAssetClass,
+                                            onSliceSelected = { selectedAssetClass = it },
+                                            onViewDetailsClick = {
+                                                val targetGroup = selectedAssetClass ?: assetGroups.firstOrNull()?.groupKey
+                                                if (targetGroup != null) {
+                                                    activeDetailGroup = targetGroup
+                                                } else {
+                                                    subTab = PortfolioSubTab.HOLDINGS
+                                                }
+                                            },
+                                            palette = palette,
+                                        )
+                                    }
+                                }
+
+                                item(key = "groups_header") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = "Asset Groups & Holdings",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = palette.textPrimary,
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = palette.elevatedBg,
+                                                border = BorderStroke(1.dp, palette.subtleBorder),
+                                            ) {
+                                                Text(
+                                                    text = "${assetGroups.size} groups",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = palette.textSecondary,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                )
+                                            }
+                                        }
+
+                                        if (isFiltered) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = NegativeBg,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        selectedAssetClass = null
+                                                        memberFilter = "ALL"
+                                                    },
+                                            ) {
+                                                Text(
+                                                    text = "Clear",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = palette.negativeText,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (assetGroups.isEmpty()) {
+                                    item(key = "empty_state") {
+                                        Surface(
+                                            shape = RoundedCornerShape(18.dp),
+                                            color = palette.cardBg,
+                                            border = BorderStroke(1.dp, palette.subtleBorder),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(24.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = "No investment holdings match the active filter",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = palette.textPrimary,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                                Text(
+                                                    text = if (isOnline) "Pull down or tap refresh to fetch latest consolidated holdings." else "Connect to your finance-api server to sync investment holdings.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = palette.textSecondary,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    items(assetGroups, key = { it.groupKey }) { group ->
+                                        AssetGroupSummaryCard(
+                                            group = group,
+                                            onClick = { activeDetailGroup = group.groupKey },
+                                            palette = palette,
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                } else {
-                    items(assetGroups, key = { it.groupKey }) { group ->
-                        val isExpanded = group.groupKey in expandedGroups || assetGroups.size == 1
-                        AssetGroupExpandableCard(
-                            group = group,
-                            isExpanded = isExpanded,
-                            onToggleExpand = {
-                                expandedGroups = if (group.groupKey in expandedGroups) {
-                                    expandedGroups - group.groupKey
-                                } else {
-                                    expandedGroups + group.groupKey
-                                }
-                            },
-                            onHoldingClick = { selectedHolding = it },
-                            palette = palette,
-                        )
                     }
                 }
             }
+
+            PortfolioSubTab.HOLDINGS -> {
+                PortfolioHoldingsView(
+                    holdings = holdings,
+                    memberChips = memberChips,
+                    selectedMember = memberFilter,
+                    onSelectMember = { memberFilter = it },
+                    selectedCategory = selectedAssetClass,
+                    onSelectCategory = { selectedAssetClass = it },
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            PortfolioSubTab.ANALYTICS -> {
+                PortfolioAnalyticsView(
+                    holdings = holdings,
+                    allocationSlices = allocationSlices,
+                    serverXirr = serverXirr,
+                    onSelectMember = { mem ->
+                        memberFilter = mem
+                        subTab = PortfolioSubTab.OVERVIEW
+                    },
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
+}
 
-    selectedHolding?.let { holding ->
-        HoldingDetailDialog(
-            holding = holding,
-            onDismiss = { selectedHolding = null },
-        )
-    }
-
-    if (showAllocationDetailsSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showAllocationDetailsSheet = false },
-            containerColor = palette.cardBg,
-            contentColor = palette.textPrimary,
-        ) {
-            Column(
+@Composable
+private fun PortfolioSubTabBar(
+    activeTab: PortfolioSubTab,
+    onSelectTab: (PortfolioSubTab) -> Unit,
+    palette: PortfolioPalette,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.cardBg)
+            .border(1.dp, palette.subtleBorder, RoundedCornerShape(14.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        PortfolioSubTab.entries.forEach { tab ->
+            val selected = activeTab == tab
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (selected) PortfolioEmeraldPrimary.copy(alpha = if (palette.isDark) 0.22f else 0.14f) else Color.Transparent,
+                    )
+                    .clickable { onSelectTab(tab) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "Investment Asset Allocation",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = palette.textPrimary,
+                    text = tab.label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    ),
+                    color = if (selected) (if (palette.isDark) PortfolioEmeraldBright else PortfolioEmeraldPrimary) else palette.textSecondary,
                 )
-                Text(
-                    text = if (memberFilter == "ALL") "All Members • Investments Only" else "$memberFilter • Investments Only",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textSecondary,
-                )
-                HorizontalDivider(color = palette.subtleBorder)
-                assetGroups.forEach { group ->
-                    val dotColor = assetClassAccentColor(group.groupKey)
-                    val pnlColor = if (group.totalPnl >= 0) palette.positiveText else palette.negativeText
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                selectedAssetClass = if (selectedAssetClass == group.groupKey) null else group.groupKey
-                                showAllocationDetailsSheet = false
-                            }
-                            .padding(vertical = 8.dp, horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(dotColor),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = group.title,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = palette.textPrimary,
-                            )
-                            Text(
-                                text = "${group.holdings.size} holdings • Cost ${PortfolioCalculator.formatCompactInr(group.totalCost, decimals = 1)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textSecondary,
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = PortfolioCalculator.formatIndianInr(group.totalMarketValue, withDecimals = false),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = palette.textPrimary,
-                            )
-                            Text(
-                                text = "${PortfolioCalculator.formatCompactInr(group.totalPnl, decimals = 1, showSign = true)} (${PortfolioCalculator.formatPercent(group.totalPnlPct)})",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = pnlColor,
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
@@ -579,7 +555,7 @@ private fun PortfolioTopHeader(
     val (statusLabel, statusColor, statusBg) = when {
         failedCount > 0 -> Triple("$failedCount Failed", NegativeRed, NegativeBg)
         pendingCount > 0 -> Triple("$pendingCount Pending", WarningAmber, WarningBg)
-        isOnline -> Triple("Online", EmeraldBright, PositiveBg)
+        isOnline -> Triple("Online", PortfolioEmeraldBright, PositiveBg)
         else -> Triple("Offline", palette.textSecondary, palette.elevatedBg)
     }
 
@@ -606,7 +582,7 @@ private fun PortfolioTopHeader(
                         )
                         .border(
                             width = 1.5.dp,
-                            brush = Brush.sweepGradient(listOf(EmeraldPrimary, InfoCyan, EmeraldBright)),
+                            brush = Brush.sweepGradient(listOf(PortfolioEmeraldPrimary, InfoCyan, PortfolioEmeraldBright)),
                             shape = CircleShape,
                         ),
                     contentAlignment = Alignment.Center,
@@ -617,31 +593,28 @@ private fun PortfolioTopHeader(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.5.sp,
                         ),
-                        color = EmeraldBright,
+                        color = PortfolioEmeraldBright,
                     )
                 }
 
                 Column {
                     Text(
                         text = "Portfolio",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp,
-                        ),
+                        style = MaterialTheme.typography.headlineLarge.copy(fontSize = 21.sp),
                         color = palette.textPrimary,
                     )
                     Text(
                         text = if (isOnline) "Investments • Live" else "Investments • Cached",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isOnline) EmeraldBright else palette.textSecondary,
+                        color = if (isOnline) PortfolioEmeraldBright else palette.textSecondary,
                     )
                 }
             }
 
             Surface(
                 shape = CircleShape,
-                color = EmeraldContainer.copy(alpha = if (palette.isDark) 0.65f else 0.14f),
-                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.45f)),
+                color = PortfolioEmeraldContainer.copy(alpha = if (palette.isDark) 0.65f else 0.14f),
+                border = BorderStroke(1.dp, PortfolioEmeraldPrimary.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
@@ -651,7 +624,7 @@ private fun PortfolioTopHeader(
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
                         contentDescription = "Refresh live prices",
-                        tint = if (palette.isDark) EmeraldBright else EmeraldPrimary,
+                        tint = if (palette.isDark) PortfolioEmeraldBright else PortfolioEmeraldPrimary,
                         modifier = Modifier
                             .size(20.dp)
                             .rotate(if (isRefreshing) spinAngle else 0f),
@@ -701,7 +674,7 @@ private fun PortfolioTopHeader(
             ) {
                 Text(
                     text = dbName,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                     color = palette.textSecondary,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                 )
@@ -732,13 +705,13 @@ private fun PortfolioTopHeader(
                             )
                             Text(
                                 text = String.format(Locale.US, "%.0f", activeIdx.value),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                                 color = palette.textSecondary,
                             )
                             Text(
                                 text = PortfolioCalculator.formatPercent(activePct),
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = JetBrainsMono,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
                                 color = idxColor,
@@ -853,11 +826,11 @@ private fun HeroInvestmentCard(
     activeFilterLabel: String,
 ) {
     val isDayPositive = summary.dayGain >= 0
-    val dayColor = if (isDayPositive) EmeraldBright else NegativeRed
+    val dayColor = if (isDayPositive) PortfolioEmeraldBright else NegativeRed
     val dayBg = if (isDayPositive) PositiveBg else NegativeBg
 
     val isTotalPositive = summary.totalPnl >= 0
-    val totalColor = if (isTotalPositive) EmeraldBright else NegativeRed
+    val totalColor = if (isTotalPositive) PortfolioEmeraldBright else NegativeRed
     val totalBg = if (isTotalPositive) PositiveBg else NegativeBg
 
     Surface(
@@ -910,7 +883,7 @@ private fun HeroInvestmentCard(
                         Text(
                             text = "1D: ${PortfolioCalculator.formatCompactInr(summary.dayGain, decimals = 1, showSign = true)} (${PortfolioCalculator.formatPercent(summary.dayGainPct)})",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = JetBrainsMono,
                                 fontWeight = FontWeight.SemiBold,
                             ),
                             color = dayColor,
@@ -921,11 +894,7 @@ private fun HeroInvestmentCard(
 
                 Text(
                     text = PortfolioCalculator.formatIndianInr(summary.currentValue, withDecimals = true),
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                    ),
+                    style = MaterialTheme.typography.displayMedium,
                     color = Color(0xFFF1F5F9),
                 )
 
@@ -942,7 +911,7 @@ private fun HeroInvestmentCard(
                         Text(
                             text = PortfolioCalculator.formatIndianInr(summary.totalInvested, withDecimals = false),
                             style = MaterialTheme.typography.titleSmall.copy(
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = JetBrainsMono,
                                 fontWeight = FontWeight.SemiBold,
                             ),
                             color = Color(0xFFE2E8F0),
@@ -957,7 +926,7 @@ private fun HeroInvestmentCard(
                         Text(
                             text = PortfolioCalculator.formatIndianInr(summary.currentValue, withDecimals = false),
                             style = MaterialTheme.typography.titleSmall.copy(
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = JetBrainsMono,
                                 fontWeight = FontWeight.SemiBold,
                             ),
                             color = Color(0xFFE2E8F0),
@@ -987,7 +956,7 @@ private fun HeroInvestmentCard(
                     Text(
                         text = pillText,
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMono,
                             fontWeight = FontWeight.SemiBold,
                         ),
                         color = if (selectedTimeframe == HeroTimeframe.ONE_DAY) dayColor else if (selectedTimeframe == HeroTimeframe.ALL) totalColor else Color(0xFF94A3B8),
@@ -1011,10 +980,7 @@ private fun HeroInvestmentCard(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(
-                                    when {
-                                        selected -> EmeraldPrimary.copy(alpha = 0.24f)
-                                        else -> Color.Transparent
-                                    },
+                                    if (selected) PortfolioEmeraldPrimary.copy(alpha = 0.24f) else Color.Transparent,
                                 )
                                 .clickable(enabled = tf.supported) {
                                     onSelectTimeframe(tf)
@@ -1028,7 +994,7 @@ private fun HeroInvestmentCard(
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 ),
                                 color = when {
-                                    selected -> EmeraldBright
+                                    selected -> PortfolioEmeraldBright
                                     tf.supported -> Color(0xFFCBD5E1)
                                     else -> Color(0xFF475569)
                                 },
@@ -1058,8 +1024,8 @@ private fun MemberFilterChipsRow(
         val isAll = selectedMember == "ALL"
         Surface(
             shape = RoundedCornerShape(999.dp),
-            color = if (isAll) EmeraldPrimary.copy(alpha = 0.16f) else palette.cardBg,
-            border = BorderStroke(1.dp, if (isAll) EmeraldPrimary else palette.subtleBorder),
+            color = if (isAll) PortfolioEmeraldPrimary.copy(alpha = 0.16f) else palette.cardBg,
+            border = BorderStroke(1.dp, if (isAll) PortfolioEmeraldPrimary else palette.subtleBorder),
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .clickable { onSelectMember("ALL") },
@@ -1067,7 +1033,7 @@ private fun MemberFilterChipsRow(
             Text(
                 text = "All",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = if (isAll) (if (palette.isDark) EmeraldBright else EmeraldPrimary) else palette.textSecondary,
+                color = if (isAll) (if (palette.isDark) PortfolioEmeraldBright else PortfolioEmeraldPrimary) else palette.textSecondary,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
@@ -1109,7 +1075,7 @@ private fun MemberFilterChipsRow(
                     Text(
                         text = "${chip.displayName} ${PortfolioCalculator.formatCompactInr(chip.marketValue, decimals = 1)}",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMono,
                             fontWeight = FontWeight.SemiBold,
                         ),
                         color = if (selected) palette.textPrimary else palette.textSecondary,
@@ -1146,13 +1112,13 @@ private fun AssetAllocationCard(
             ) {
                 Text(
                     text = "Asset Allocation",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary,
                 )
                 Text(
                     text = "View Details",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (palette.isDark) EmeraldBright else EmeraldPrimary,
+                    color = if (palette.isDark) PortfolioEmeraldBright else PortfolioEmeraldPrimary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onViewDetailsClick)
@@ -1175,11 +1141,9 @@ private fun AssetAllocationCard(
 }
 
 @Composable
-private fun AssetGroupExpandableCard(
+private fun AssetGroupSummaryCard(
     group: AssetGroupBucket,
-    isExpanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onHoldingClick: (PortfolioHoldingRow) -> Unit,
+    onClick: () -> Unit,
     palette: PortfolioPalette,
 ) {
     val accent = assetClassAccentColor(group.groupKey)
@@ -1191,243 +1155,93 @@ private fun AssetGroupExpandableCard(
         shape = RoundedCornerShape(18.dp),
         color = palette.cardBg,
         border = BorderStroke(1.dp, palette.subtleBorder),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand)
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accent.copy(alpha = 0.14f))
-                        .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = groupIcon(group.groupKey),
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = group.title,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${group.holdings.size} holdings • ${PortfolioCalculator.formatPercent(group.sharePct, showSign = false)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = PortfolioCalculator.formatIndianInr(group.totalMarketValue, withDecimals = false),
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = palette.textPrimary,
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = badgeBg,
-                    ) {
-                        Text(
-                            text = "${PortfolioCalculator.formatCompactInr(group.totalPnl, decimals = 1, showSign = true)} (${PortfolioCalculator.formatPercent(group.totalPnlPct)})",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = badgeColor,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-
                 Icon(
-                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (isExpanded) "Collapse ${group.title}" else "Expand ${group.title}",
-                    tint = palette.textMuted,
+                    imageVector = groupIcon(group.groupKey),
+                    contentDescription = null,
+                    tint = accent,
                     modifier = Modifier.size(20.dp),
                 )
             }
 
-            AnimatedVisibility(visible = isExpanded) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    HorizontalDivider(color = palette.subtleBorder)
-                    group.holdings.forEach { row ->
-                        HoldingRowItem(
-                            row = row,
-                            onClick = { onHoldingClick(row) },
-                            palette = palette,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
+            Spacer(modifier = Modifier.width(12.dp))
 
-@Composable
-private fun HoldingRowItem(
-    row: PortfolioHoldingRow,
-    onClick: () -> Unit,
-    palette: PortfolioPalette,
-) {
-    val dayColor = if (row.dayGain >= 0) palette.positiveText else palette.negativeText
-    val totalColor = if (row.totalPnl >= 0) palette.positiveText else palette.negativeText
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = palette.elevatedBg,
-        border = BorderStroke(1.dp, palette.subtleBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = row.shortName.ifBlank { row.security },
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = buildString {
-                            append(row.symbol.ifBlank { row.assetClass })
-                            if (row.member.isNotBlank()) append(" • ${row.member}")
-                            if (row.accountLabel.isNotBlank()) append(" • ${row.accountLabel}")
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = PortfolioCalculator.formatIndianInr(row.marketValue, withDecimals = false),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = palette.textPrimary,
-                    )
-                    Text(
-                        text = "LTP ${PortfolioCalculator.formatIndianInr(row.cmp, withDecimals = true)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = palette.textSecondary,
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${String.format(Locale.US, "%.2f", row.shares)} u @ ${PortfolioCalculator.formatIndianInr(row.avgPrice, withDecimals = true)}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = palette.textMuted,
+                    text = group.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "${group.holdings.size} holdings • ${PortfolioCalculator.formatPercent(group.sharePct, showSign = false)} share",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = PortfolioCalculator.formatIndianInr(group.totalMarketValue, withDecimals = false),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp,
+                    ),
+                    color = palette.textPrimary,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeBg,
+                ) {
                     Text(
-                        text = "1D ${PortfolioCalculator.formatPercent(row.dayGainPct)}",
+                        text = "${PortfolioCalculator.formatCompactInr(group.totalPnl, decimals = 1, showSign = true)} (${PortfolioCalculator.formatPercent(group.totalPnlPct)})",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        color = dayColor,
-                    )
-                    Text(
-                        text = "P&L ${PortfolioCalculator.formatPercent(row.totalPnlPct)}",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = JetBrainsMono,
                             fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
                         ),
-                        color = totalColor,
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.width(4.dp))
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open ${group.title} details",
+                tint = palette.textMuted,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
-}
-
-@Composable
-private fun HoldingDetailDialog(
-    holding: PortfolioHoldingRow,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = holding.security.ifBlank { holding.symbol },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Symbol: ${holding.symbol}")
-                Text("Asset Class: ${holding.assetClass}")
-                Text("Member: ${holding.member.ifBlank { "Unassigned" }}")
-                if (holding.accountLabel.isNotBlank()) Text("Account: ${holding.accountLabel}")
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                Text("Units: ${String.format(Locale.US, "%.4f", holding.shares)}")
-                Text("Avg Cost: ${PortfolioCalculator.formatIndianInr(holding.avgPrice, withDecimals = true)}")
-                Text("Invested: ${PortfolioCalculator.formatIndianInr(holding.totalCost, withDecimals = true)}")
-                Text("LTP: ${PortfolioCalculator.formatIndianInr(holding.cmp, withDecimals = true)}")
-                Text("Current Value: ${PortfolioCalculator.formatIndianInr(holding.marketValue, withDecimals = true)}")
-                Text("Day's P&L: ${PortfolioCalculator.formatIndianInr(holding.dayGain, withDecimals = true, showSign = true)} (${PortfolioCalculator.formatPercent(holding.dayGainPct)})")
-                Text("Total P&L: ${PortfolioCalculator.formatIndianInr(holding.totalPnl, withDecimals = true, showSign = true)} (${PortfolioCalculator.formatPercent(holding.totalPnlPct)})")
-                Text("XIRR: ${PortfolioCalculator.formatXirr(holding.xirr)}")
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
 }
 
 private fun indexPctChange(item: MarketIndexEntity): Double {
@@ -1442,7 +1256,7 @@ private fun memberAccentColor(memberId: String): Color = when (memberId.uppercas
     "SRK" -> Color(0xFFF59E0B)
     "JHK" -> Color(0xFF3B82F6)
     "SALONI" -> Color(0xFF8B5CF6)
-    else -> EmeraldPrimary
+    else -> PortfolioEmeraldPrimary
 }
 
 private fun groupIcon(groupKey: String): ImageVector = when (groupKey) {

@@ -67,6 +67,90 @@ data class AssetGroupBucket(
     val holdings: List<PortfolioHoldingRow>,
 )
 
+enum class PnlDisplayMode(val headerLabel: String) {
+    DAYS_PNL("Day's P&L"),
+    UNREALISED_PNL("Unrealised P&L");
+
+    fun toggle(): PnlDisplayMode = when (this) {
+        DAYS_PNL -> UNREALISED_PNL
+        UNREALISED_PNL -> DAYS_PNL
+    }
+}
+
+enum class RightMetricMode(val headerLabel: String) {
+    INV_PRICE("Inv. Price"),
+    LATEST_VALUE("Latest Value"),
+    INVESTED("Invested"),
+    QTY("Qty");
+
+    fun next(): RightMetricMode = when (this) {
+        INV_PRICE -> LATEST_VALUE
+        LATEST_VALUE -> INVESTED
+        INVESTED -> QTY
+        QTY -> INV_PRICE
+    }
+}
+
+enum class GroupDetailSortOption(val label: String) {
+    NAME("Name"),
+    DAYS_GAIN("Day's Gain"),
+    DAYS_GAIN_PCT("Day's Gain%"),
+    UNREALISED_GAIN("Unrealised Gain"),
+    UNREALISED_GAIN_PCT("Unrealised Gain (%)"),
+    LATEST_VALUE("Latest Value"),
+    INVESTMENTS("Investments"),
+    QUANTITY("Quantity"),
+    INV_PRICE("Inv. Price"),
+}
+
+enum class HoldingSortOption(val label: String) {
+    VALUE_DESC("Value"),
+    GAIN_DESC("Total P&L"),
+    DAY_CHANGE_DESC("1D Change"),
+    NAME_ASC("Name"),
+}
+
+data class DrillDownHoldingRow(
+    val rowId: String,
+    val instrumentName: String,
+    val symbol: String,
+    val accountLabel: String,
+    val accountCount: Int,
+    val quantity: Double,
+    val avgBuyPrice: Double,
+    val currentPrice: Double,
+    val investedAmount: Double,
+    val currentValue: Double,
+    val dayChangeAmount: Double,
+    val dayChangePercent: Double,
+    val unrealisedGain: Double,
+    val unrealisedPercent: Double,
+    val xirr: Double?,
+)
+
+data class MemberAnalyticsShare(
+    val memberId: String,
+    val marketValue: Double,
+    val investedAmount: Double,
+    val totalPnl: Double,
+    val totalPnlPct: Double,
+    val sharePct: Double,
+)
+
+data class AnalyticsSummary(
+    val totalCurrentValue: Double,
+    val totalInvested: Double,
+    val totalPnl: Double,
+    val totalPnlPct: Double,
+    val dayGain: Double,
+    val dayGainPct: Double,
+    val equityAndMfValue: Double,
+    val equityAndMfSharePct: Double,
+    val holdingsCount: Int,
+    val distinctAccountsCount: Int,
+    val memberShares: List<MemberAnalyticsShare>,
+)
+
 object PortfolioCalculator {
 
     fun classifyAssetClass(accountType: String): String {
@@ -336,6 +420,223 @@ object PortfolioCalculator {
             else -> ""
         }
         return String.format(Locale.US, "%s%.2f%%", sign, abs(safe))
+    }
+
+    fun buildDrillDownRows(
+        holdings: List<PortfolioHoldingEntity>,
+        assetGroup: String,
+        selectedAccount: String?,
+        sortOption: GroupDetailSortOption,
+    ): List<DrillDownHoldingRow> {
+        val groupHoldings = holdings.filter { classifyAssetClass(it.accountType) == assetGroup }
+        val rows: List<DrillDownHoldingRow> = if (selectedAccount == null) {
+            groupHoldings
+                .groupBy { h -> (h.security.ifBlank { h.symbol }).trim().lowercase(Locale.ROOT) }
+                .values
+                .map { group ->
+                    val primary = group.first()
+                    val totalQty = group.sumOf { it.shares }
+                    val costPaise = group.sumOf { MoneyMath.toPaise(it.totalCost) }
+                    val mktPaise = group.sumOf { MoneyMath.toPaise(it.marketValue) }
+                    val dayGainPaise = group.sumOf { computeItemDayGainPaise(it) }
+                    val prevMktPaise = mktPaise - dayGainPaise
+                    val unrealisedPaise = mktPaise - costPaise
+
+                    val weightedAvgBuy = if (totalQty > 0.0 && costPaise > 0L) {
+                        BigDecimal.valueOf(costPaise, 2)
+                            .divide(BigDecimal.valueOf(totalQty), 2, RoundingMode.HALF_UP)
+                            .toDouble()
+                    } else {
+                        primary.avgPrice
+                    }
+                    val resolvedCmp = if (primary.cmp > 0.0) {
+                        primary.cmp
+                    } else if (totalQty > 0.0) {
+                        BigDecimal.valueOf(mktPaise, 2)
+                            .divide(BigDecimal.valueOf(totalQty), 2, RoundingMode.HALF_UP)
+                            .toDouble()
+                    } else {
+                        MoneyMath.fromPaise(mktPaise)
+                    }
+
+                    val distinctAccounts = group.map { it.accountName }.filter { it.isNotBlank() }.distinct()
+                    val accountSummary = if (distinctAccounts.size > 1) {
+                        "${distinctAccounts.size} accts"
+                    } else {
+                        distinctAccounts.firstOrNull().orEmpty()
+                    }
+                    val aggXirr = if (group.size == 1) {
+                        primary.xirr
+                    } else if (costPaise > 0L && group.all { it.xirr != null }) {
+                        val weighted = group.sumOf { (it.xirr ?: 0.0) * it.totalCost }
+                        BigDecimal.valueOf(weighted / MoneyMath.fromPaise(costPaise))
+                            .setScale(2, RoundingMode.HALF_UP)
+                            .toDouble()
+                    } else {
+                        null
+                    }
+
+                    DrillDownHoldingRow(
+                        rowId = "agg_${primary.symbol}_${primary.security.trim().lowercase(Locale.ROOT)}",
+                        instrumentName = primary.security.ifBlank { primary.symbol },
+                        symbol = primary.symbol,
+                        accountLabel = accountSummary,
+                        accountCount = distinctAccounts.size,
+                        quantity = totalQty,
+                        avgBuyPrice = weightedAvgBuy,
+                        currentPrice = resolvedCmp,
+                        investedAmount = MoneyMath.fromPaise(costPaise),
+                        currentValue = MoneyMath.fromPaise(mktPaise),
+                        dayChangeAmount = MoneyMath.fromPaise(dayGainPaise),
+                        dayChangePercent = pct(dayGainPaise, prevMktPaise),
+                        unrealisedGain = MoneyMath.fromPaise(unrealisedPaise),
+                        unrealisedPercent = pct(unrealisedPaise, costPaise),
+                        xirr = aggXirr,
+                    )
+                }
+        } else {
+            groupHoldings
+                .filter { it.accountName == selectedAccount }
+                .map { h ->
+                    val costPaise = MoneyMath.toPaise(h.totalCost)
+                    val mktPaise = MoneyMath.toPaise(h.marketValue)
+                    val dayGainPaise = computeItemDayGainPaise(h)
+                    val prevMktPaise = mktPaise - dayGainPaise
+                    val unrealisedPaise = mktPaise - costPaise
+                    val resolvedAvgBuy = if (h.avgPrice > 0.0) {
+                        h.avgPrice
+                    } else if (h.shares > 0.0 && costPaise > 0L) {
+                        BigDecimal.valueOf(costPaise, 2)
+                            .divide(BigDecimal.valueOf(h.shares), 2, RoundingMode.HALF_UP)
+                            .toDouble()
+                    } else {
+                        0.0
+                    }
+
+                    DrillDownHoldingRow(
+                        rowId = "${h.accountId}:${h.symbol}:${h.security}",
+                        instrumentName = h.security.ifBlank { h.symbol },
+                        symbol = h.symbol,
+                        accountLabel = h.accountName,
+                        accountCount = 1,
+                        quantity = h.shares,
+                        avgBuyPrice = resolvedAvgBuy,
+                        currentPrice = if (h.cmp > 0.0) h.cmp else MoneyMath.fromPaise(mktPaise),
+                        investedAmount = MoneyMath.fromPaise(costPaise),
+                        currentValue = MoneyMath.fromPaise(mktPaise),
+                        dayChangeAmount = MoneyMath.fromPaise(dayGainPaise),
+                        dayChangePercent = pct(dayGainPaise, prevMktPaise),
+                        unrealisedGain = MoneyMath.fromPaise(unrealisedPaise),
+                        unrealisedPercent = pct(unrealisedPaise, costPaise),
+                        xirr = h.xirr,
+                    )
+                }
+        }
+
+        return when (sortOption) {
+            GroupDetailSortOption.NAME -> rows.sortedBy { it.instrumentName.lowercase(Locale.ROOT) }
+            GroupDetailSortOption.DAYS_GAIN -> rows.sortedByDescending { it.dayChangeAmount }
+            GroupDetailSortOption.DAYS_GAIN_PCT -> rows.sortedByDescending { it.dayChangePercent }
+            GroupDetailSortOption.UNREALISED_GAIN -> rows.sortedByDescending { it.unrealisedGain }
+            GroupDetailSortOption.UNREALISED_GAIN_PCT -> rows.sortedByDescending { it.unrealisedPercent }
+            GroupDetailSortOption.LATEST_VALUE -> rows.sortedByDescending { abs(it.currentValue) }
+            GroupDetailSortOption.INVESTMENTS -> rows.sortedByDescending { it.investedAmount }
+            GroupDetailSortOption.QUANTITY -> rows.sortedByDescending { it.quantity }
+            GroupDetailSortOption.INV_PRICE -> rows.sortedByDescending { it.avgBuyPrice }
+        }
+    }
+
+    fun filterAndSortHoldings(
+        rows: List<PortfolioHoldingRow>,
+        query: String,
+        sortOption: HoldingSortOption,
+    ): List<PortfolioHoldingRow> {
+        val q = query.trim().lowercase(Locale.ROOT)
+        val searched = if (q.isEmpty()) {
+            rows
+        } else {
+            rows.filter { r ->
+                r.security.lowercase(Locale.ROOT).contains(q) ||
+                    r.shortName.lowercase(Locale.ROOT).contains(q) ||
+                    r.symbol.lowercase(Locale.ROOT).contains(q) ||
+                    r.accountLabel.lowercase(Locale.ROOT).contains(q) ||
+                    r.member.lowercase(Locale.ROOT).contains(q)
+            }
+        }
+        return when (sortOption) {
+            HoldingSortOption.VALUE_DESC -> searched.sortedByDescending { it.marketValue }
+            HoldingSortOption.GAIN_DESC -> searched.sortedByDescending { it.totalPnl }
+            HoldingSortOption.DAY_CHANGE_DESC -> searched.sortedByDescending { it.dayGain }
+            HoldingSortOption.NAME_ASC -> searched.sortedBy { it.shortName.ifBlank { it.security }.lowercase(Locale.ROOT) }
+        }
+    }
+
+    fun computeAnalyticsSummary(holdings: List<PortfolioHoldingEntity>): AnalyticsSummary {
+        val totalMktPaise = holdings.sumOf { MoneyMath.toPaise(it.marketValue) }
+        val totalCostPaise = holdings.sumOf { MoneyMath.toPaise(it.totalCost) }
+        val dayGainPaise = holdings.sumOf { computeItemDayGainPaise(it) }
+        val prevMktPaise = totalMktPaise - dayGainPaise
+        val totalPnlPaise = totalMktPaise - totalCostPaise
+
+        val eqMfPaise = holdings
+            .filter {
+                val cls = classifyAssetClass(it.accountType)
+                cls == "Equity" || cls == "Mutual Funds" || cls == "Index Funds"
+            }
+            .sumOf { MoneyMath.toPaise(it.marketValue) }
+
+        val memberShares = holdings
+            .groupBy { it.member.trim().ifEmpty { "Unassigned" } }
+            .map { (memberId, items) ->
+                val mktP = items.sumOf { MoneyMath.toPaise(it.marketValue) }
+                val costP = items.sumOf { MoneyMath.toPaise(it.totalCost) }
+                val pnlP = mktP - costP
+                MemberAnalyticsShare(
+                    memberId = memberId,
+                    marketValue = MoneyMath.fromPaise(mktP),
+                    investedAmount = MoneyMath.fromPaise(costP),
+                    totalPnl = MoneyMath.fromPaise(pnlP),
+                    totalPnlPct = pct(pnlP, costP),
+                    sharePct = pct(mktP, totalMktPaise),
+                )
+            }
+            .sortedByDescending { it.marketValue }
+
+        return AnalyticsSummary(
+            totalCurrentValue = MoneyMath.fromPaise(totalMktPaise),
+            totalInvested = MoneyMath.fromPaise(totalCostPaise),
+            totalPnl = MoneyMath.fromPaise(totalPnlPaise),
+            totalPnlPct = pct(totalPnlPaise, totalCostPaise),
+            dayGain = MoneyMath.fromPaise(dayGainPaise),
+            dayGainPct = pct(dayGainPaise, prevMktPaise),
+            equityAndMfValue = MoneyMath.fromPaise(eqMfPaise),
+            equityAndMfSharePct = pct(eqMfPaise, totalMktPaise),
+            holdingsCount = holdings.size,
+            distinctAccountsCount = holdings.map { it.accountId }.distinct().size,
+            memberShares = memberShares,
+        )
+    }
+
+    fun formatIndianNumber(amount: Double, withDecimals: Boolean = true): String {
+        val safe = if (amount.isNaN() || amount.isInfinite()) 0.0 else amount
+        val sign = if (safe < -0.0001) "-" else ""
+        val absVal = abs(safe)
+        val symbols = DecimalFormatSymbols(Locale.US)
+        val formatter = if (withDecimals) DecimalFormat("0.00", symbols) else DecimalFormat("0", symbols)
+        val raw = formatter.format(absVal)
+        val parts = raw.split(".")
+        val groupedInt = groupIndianDigits(parts[0])
+        val formatted = if (withDecimals && parts.size > 1) "$groupedInt.${parts[1]}" else groupedInt
+        return "$sign$formatted"
+    }
+
+    fun formatQuantity(qty: Double): String {
+        val safe = if (qty.isNaN() || qty.isInfinite()) 0.0 else qty
+        return if (abs(safe - safe.toLong()) < 0.0001) {
+            String.format(Locale.US, "%d", safe.toLong())
+        } else {
+            String.format(Locale.US, "%.2f", safe)
+        }
     }
 
     private fun groupIndianDigits(digits: String): String {

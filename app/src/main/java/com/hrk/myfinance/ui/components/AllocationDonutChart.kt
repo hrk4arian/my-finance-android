@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hrk.myfinance.domain.AllocationSlice
 import com.hrk.myfinance.domain.PortfolioCalculator
+import com.hrk.myfinance.ui.theme.JetBrainsMono
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -95,7 +96,7 @@ fun AllocationDonutChartSection(
                 Text(
                     text = PortfolioCalculator.formatCompactInr(centerAmount, decimals = 1),
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = JetBrainsMono,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                     ),
@@ -154,7 +155,7 @@ fun AllocationDonutChartSection(
                         Text(
                             text = PortfolioCalculator.formatCompactInr(slice.amount, decimals = 1),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = JetBrainsMono,
                                 fontWeight = FontWeight.SemiBold,
                             ),
                             color = if (isSelected) textPrimary else textSecondary.copy(alpha = 0.55f),
@@ -162,7 +163,7 @@ fun AllocationDonutChartSection(
                         Text(
                             text = String.format(Locale.US, "%.1f%%", slice.percentage),
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = JetBrainsMono,
                                 fontSize = 10.sp,
                             ),
                             color = textSecondary.copy(alpha = if (isSelected) 0.9f else 0.45f),

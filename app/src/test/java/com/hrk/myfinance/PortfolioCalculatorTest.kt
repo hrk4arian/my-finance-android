@@ -1,6 +1,8 @@
 package com.hrk.myfinance
 
 import com.hrk.myfinance.data.local.entity.PortfolioHoldingEntity
+import com.hrk.myfinance.domain.GroupDetailSortOption
+import com.hrk.myfinance.domain.HoldingSortOption
 import com.hrk.myfinance.domain.PortfolioCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -185,5 +187,61 @@ class PortfolioCalculatorTest {
         assertEquals("₹15.2L", PortfolioCalculator.formatCompactInr(15_20_000.0, decimals = 1))
         assertEquals("+₹45.5K", PortfolioCalculator.formatCompactInr(45_500.0, showSign = true))
         assertEquals("₹850", PortfolioCalculator.formatCompactInr(850.0))
+        assertEquals("15,24,500.00", PortfolioCalculator.formatIndianNumber(1524500.0, withDecimals = true))
+        assertEquals("10", PortfolioCalculator.formatQuantity(10.0))
+        assertEquals("10.25", PortfolioCalculator.formatQuantity(10.25))
+    }
+
+    @Test
+    fun drillDownRows_aggregateAcrossAccountsAndFilterByAccount() {
+        val holdings = sampleHoldings()
+
+        val aggregatedEquity = PortfolioCalculator.buildDrillDownRows(
+            holdings = holdings,
+            assetGroup = "Equity",
+            selectedAccount = null,
+            sortOption = GroupDetailSortOption.LATEST_VALUE,
+        )
+        assertEquals(1, aggregatedEquity.size)
+        val infy = aggregatedEquity.first()
+        assertEquals(15.0, infy.quantity, 0.001)
+        assertEquals(21500.0, infy.investedAmount, 0.001)
+        assertEquals(24000.0, infy.currentValue, 0.001)
+        assertEquals(750.0, infy.dayChangeAmount, 0.001)
+        assertEquals("2 accts", infy.accountLabel)
+
+        val hrkOnly = PortfolioCalculator.buildDrillDownRows(
+            holdings = holdings,
+            assetGroup = "Equity",
+            selectedAccount = "HRK (Z)",
+            sortOption = GroupDetailSortOption.NAME,
+        )
+        assertEquals(1, hrkOnly.size)
+        assertEquals(10.0, hrkOnly.first().quantity, 0.001)
+        assertEquals(16000.0, hrkOnly.first().currentValue, 0.001)
+    }
+
+    @Test
+    fun analyticsSummary_andHoldingsSearch_useHoldingsOnly() {
+        val holdings = sampleHoldings()
+        val analytics = PortfolioCalculator.computeAnalyticsSummary(holdings)
+
+        assertEquals(30000.0, analytics.totalCurrentValue, 0.001)
+        assertEquals(26500.0, analytics.totalInvested, 0.001)
+        assertEquals(3500.0, analytics.totalPnl, 0.001)
+        assertEquals(100.0, analytics.equityAndMfSharePct, 0.01)
+        assertEquals(3, analytics.holdingsCount)
+        assertEquals(3, analytics.distinctAccountsCount)
+        assertEquals(2, analytics.memberShares.size)
+        assertEquals("HRK", analytics.memberShares[0].memberId)
+
+        val (_, allRows) = PortfolioCalculator.compute(holdings, isSummaryMode = false)
+        val searched = PortfolioCalculator.filterAndSortHoldings(
+            rows = allRows,
+            query = "parag",
+            sortOption = HoldingSortOption.NAME_ASC,
+        )
+        assertEquals(1, searched.size)
+        assertEquals("Parag Parikh Flexi Cap", searched.first().security)
     }
 }

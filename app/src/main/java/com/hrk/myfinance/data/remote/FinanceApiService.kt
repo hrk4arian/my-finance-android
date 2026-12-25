@@ -2,10 +2,13 @@ package com.hrk.myfinance.data.remote
 
 import com.hrk.myfinance.data.remote.dto.AccountDto
 import com.hrk.myfinance.data.remote.dto.CategoryDto
+import com.hrk.myfinance.data.remote.dto.ConsolidatedPortfolioResponse
 import com.hrk.myfinance.data.remote.dto.CurrencyDto
 import com.hrk.myfinance.data.remote.dto.DeviceVerifyResponse
 import com.hrk.myfinance.data.remote.dto.HealthResponse
 import com.hrk.myfinance.data.remote.dto.LedgerReportRowDto
+import com.hrk.myfinance.data.remote.dto.LivePriceDto
+import com.hrk.myfinance.data.remote.dto.MarketIndicesResponse
 import com.hrk.myfinance.data.remote.dto.StatusResponse
 import com.hrk.myfinance.data.remote.dto.TagDto
 import com.hrk.myfinance.data.remote.dto.TransactionCreateRequest
@@ -139,5 +142,30 @@ interface FinanceApiService {
         @Query("end_date") endDate: String? = null,
         @Query("search") search: String? = null,
         @Query("bw") bw: Boolean = true,
+    ): Response<ResponseBody>
+
+    @GET("/investments/consolidated")
+    suspend fun getConsolidatedPortfolio(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<ConsolidatedPortfolioResponse>
+
+    @GET("/investments/indices")
+    suspend fun getMarketIndices(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<MarketIndicesResponse>
+
+    @GET("/market-prices/live-prices")
+    suspend fun getLivePrices(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<Map<String, LivePriceDto>>
+
+    @POST("/investments/refresh-yahoo")
+    suspend fun refreshYahooPrices(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<ResponseBody>
+
+    @POST("/investments/refresh-prices")
+    suspend fun refreshAmfiPrices(
+        @Header("X-Database-Name") dbName: String,
     ): Response<ResponseBody>
 }

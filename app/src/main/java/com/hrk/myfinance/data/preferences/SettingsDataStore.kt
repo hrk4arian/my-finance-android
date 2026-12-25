@@ -111,4 +111,25 @@ class SettingsDataStore(private val context: Context) {
             prefs[Keys.THEME_MODE] = mode
         }
     }
+
+    suspend fun setPortfolioSyncMeta(dbName: String, timestampMs: Long, xirr: Double?) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[androidx.datastore.preferences.core.longPreferencesKey("portfolio_sync_at_$dbName")] = timestampMs
+            if (xirr != null) {
+                prefs[stringPreferencesKey("portfolio_xirr_$dbName")] = xirr.toString()
+            } else {
+                prefs.remove(stringPreferencesKey("portfolio_xirr_$dbName"))
+            }
+        }
+    }
+
+    fun observePortfolioSyncAt(dbName: String): Flow<Long?> =
+        context.settingsDataStore.data.map { prefs ->
+            prefs[androidx.datastore.preferences.core.longPreferencesKey("portfolio_sync_at_$dbName")]
+        }
+
+    fun observePortfolioXirr(dbName: String): Flow<Double?> =
+        context.settingsDataStore.data.map { prefs ->
+            prefs[stringPreferencesKey("portfolio_xirr_$dbName")]?.toDoubleOrNull()
+        }
 }

@@ -341,6 +341,21 @@ interface PortfolioDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertIndices(items: List<MarketIndexEntity>)
+
+    @Query("DELETE FROM market_indices WHERE dbName = :dbName")
+    suspend fun deleteIndices(dbName: String)
+
+    @Transaction
+    suspend fun replaceHoldings(dbName: String, items: List<PortfolioHoldingEntity>) {
+        deleteHoldings(dbName)
+        if (items.isNotEmpty()) upsertHoldings(items)
+    }
+
+    @Transaction
+    suspend fun replaceIndices(dbName: String, items: List<MarketIndexEntity>) {
+        deleteIndices(dbName)
+        if (items.isNotEmpty()) upsertIndices(items)
+    }
 }
 
 @Dao

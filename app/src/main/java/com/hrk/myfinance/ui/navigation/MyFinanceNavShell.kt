@@ -44,6 +44,7 @@ import com.hrk.myfinance.ui.components.SyncStatusChip
 import com.hrk.myfinance.ui.screens.accounts.AccountsScreen
 import com.hrk.myfinance.ui.screens.auth.LoginSettingsScreen
 import com.hrk.myfinance.ui.screens.ledger.LedgerReportScreen
+import com.hrk.myfinance.ui.screens.portfolio.PortfolioScreen
 import com.hrk.myfinance.ui.screens.register.BankingRegisterScreen
 import kotlinx.coroutines.launch
 
@@ -148,7 +149,11 @@ fun MyFinanceNavShell(container: AppContainer) {
                 )
             }
             composable(TopRoute.Portfolio.route) {
-                PlaceholderScreen("Consolidated Portfolio", "Phase 4 will render Portfolio & Networth.")
+                PortfolioScreen(
+                    container = container,
+                    dbName = settings.activeDb,
+                    isOnline = isOnline,
+                )
             }
             composable(TopRoute.Settings.route) {
                 LoginSettingsScreen(container = container, settings = settings)

@@ -196,3 +196,55 @@ data class LedgerReportRowDto(
     @Json(name = "reconciled_at") val reconciledAt: String? = null,
     @Json(name = "is_reconciled") val isReconciled: Boolean = false,
 )
+
+@JsonClass(generateAdapter = true)
+data class PortfolioHoldingDto(
+    @Json(name = "account_id") val accountId: Long,
+    @Json(name = "account_name") val accountName: String,
+    @Json(name = "account_type") val accountType: String = "",
+    val member: String? = "",
+    val security: String,
+    @Json(name = "short_name") val shortName: String? = null,
+    val symbol: String? = null,
+    val classification: String? = "Other Investments",
+    val shares: Double = 0.0,
+    @Json(name = "total_cost") val totalCost: Double = 0.0,
+    @Json(name = "avg_cost") val avgCost: Double = 0.0,
+    val cmp: Double = 0.0,
+    @Json(name = "prev_close") val prevClose: Double = 0.0,
+    @Json(name = "market_value") val marketValue: Double = 0.0,
+    val xirr: Double? = null,
+    val cagr: Double? = null,
+    @Json(name = "dividend_yield") val dividendYield: Double? = 0.0,
+)
+
+@JsonClass(generateAdapter = true)
+data class ConsolidatedPortfolioResponse(
+    val holdings: List<PortfolioHoldingDto> = emptyList(),
+    @Json(name = "portfolio_xirr") val portfolioXirr: Double? = null,
+    @Json(name = "portfolio_cagr") val portfolioCagr: Double? = null,
+    @Json(name = "as_of_date") val asOfDate: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class LivePriceDto(
+    @Json(name = "current_price") val currentPrice: Double? = null,
+    @Json(name = "previous_close") val previousClose: Double? = null,
+    @Json(name = "dividend_yield_pct") val dividendYieldPct: Double? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class IndexQuoteDto(
+    val value: Double = 0.0,
+    val change: Double? = null,
+    @Json(name = "prev_close") val prevClose: Double? = null,
+    @Json(name = "stale_prev_close") val stalePrevClose: Boolean? = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class MarketIndicesResponse(
+    val sensex: IndexQuoteDto? = null,
+    val nifty: IndexQuoteDto? = null,
+    val midcap: IndexQuoteDto? = null,
+    val smallcap: IndexQuoteDto? = null,
+)

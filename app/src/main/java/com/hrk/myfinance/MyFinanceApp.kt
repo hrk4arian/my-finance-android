@@ -8,6 +8,7 @@ import com.hrk.myfinance.data.remote.FinanceApiService
 import com.hrk.myfinance.data.remote.NetworkModule
 import com.hrk.myfinance.data.repository.FinanceRepository
 import com.hrk.myfinance.data.repository.PdfCacheRepository
+import com.hrk.myfinance.data.repository.PortfolioRepository
 import com.hrk.myfinance.data.repository.SyncRepository
 import com.hrk.myfinance.sync.ConnectivityObserver
 import com.hrk.myfinance.sync.SyncScheduler
@@ -41,6 +42,7 @@ class AppContainer(application: Application) {
     val financeRepository = FinanceRepository(database, apiService, moshi)
     val syncRepository = SyncRepository(database, apiService, moshi)
     val pdfCacheRepository = PdfCacheRepository(application, database, apiService)
+    val portfolioRepository = PortfolioRepository(database, apiService, settingsDataStore)
     val connectivityObserver = ConnectivityObserver(application)
 
     init {

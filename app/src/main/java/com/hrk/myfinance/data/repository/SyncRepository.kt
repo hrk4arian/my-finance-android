@@ -261,7 +261,7 @@ class SyncRepository(
 
         for (line in payload.splitLines) {
             val formattedMemo = if (!payload.splitGroupCode.isNullOrBlank()) {
-                val clean = line.memo.trim()
+                val clean = com.hrk.myfinance.domain.SplitMath.cleanMemo(line.memo)
                 if (clean.isNotEmpty()) "[${payload.splitGroupCode}] $clean" else "[${payload.splitGroupCode}]"
             } else {
                 line.memo

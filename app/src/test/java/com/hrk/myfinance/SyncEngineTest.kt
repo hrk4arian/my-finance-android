@@ -228,4 +228,34 @@ class SyncEngineTest {
         )
         assertEquals(850.0, financeRepo.getEffectiveBalance(dbName, 1L), 0.001)
     }
+
+    @Test
+    fun splitGroupSync_doesNotDoublePrefixMemo() = runTest {
+        financeRepo.enqueueCreateSplitGroup(
+            dbName = dbName,
+            splitGroupCode = "S-NODUP1",
+            payload = QueuedTransactionPayload(
+                accountId = 1L,
+                accountName = "HDFC",
+                date = "2026-12-25",
+                payee = "Blinkit",
+                splitLines = listOf(
+                    com.hrk.myfinance.data.remote.dto.QueuedSplitLinePayload(
+                        localId = "l1",
+                        serverId = null,
+                        amount = -100.0,
+                        category = "Groceries",
+                        memo = "[S-NODUP1] Milk",
+                    ),
+                ),
+            ),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":"success","id":777}"""))
+        val outcome = syncRepo.processQueueFifo()
+        assertEquals(SyncBatchOutcome.AllDone, outcome)
+
+        val body = server.takeRequest().body.readUtf8()
+        assertTrue(body.contains("[S-NODUP1] Milk"))
+        assertEquals(1, Regex("\\[S-NODUP1\\]").findAll(body).count())
+    }
 }

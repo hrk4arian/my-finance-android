@@ -1,0 +1,104 @@
+package com.hrk.myfinance.data.remote
+
+import com.hrk.myfinance.data.remote.dto.AccountDto
+import com.hrk.myfinance.data.remote.dto.CategoryDto
+import com.hrk.myfinance.data.remote.dto.CurrencyDto
+import com.hrk.myfinance.data.remote.dto.DeviceVerifyResponse
+import com.hrk.myfinance.data.remote.dto.HealthResponse
+import com.hrk.myfinance.data.remote.dto.StatusResponse
+import com.hrk.myfinance.data.remote.dto.TagDto
+import com.hrk.myfinance.data.remote.dto.TransactionCreateRequest
+import com.hrk.myfinance.data.remote.dto.TransactionCreateResponse
+import com.hrk.myfinance.data.remote.dto.TransactionDto
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
+import retrofit2.Response
+import retrofit2.http.Body
+import retrofit2.http.DELETE
+import retrofit2.http.GET
+import retrofit2.http.Header
+import retrofit2.http.Multipart
+import retrofit2.http.POST
+import retrofit2.http.PUT
+import retrofit2.http.Part
+import retrofit2.http.Path
+import retrofit2.http.Query
+
+interface FinanceApiService {
+
+    @GET("/health")
+    suspend fun health(
+        @Query("db_name") dbName: String,
+    ): Response<HealthResponse>
+
+    @GET("/settings/device-keys/verify")
+    suspend fun verifyDeviceKey(
+        @Header("X-Device-Key") deviceKey: String,
+    ): Response<DeviceVerifyResponse>
+
+    @GET("/settings/device-keys/auto-login")
+    suspend fun tailscaleAutoLogin(): Response<DeviceVerifyResponse>
+
+    @GET("/accounts")
+    suspend fun getAccounts(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<List<AccountDto>>
+
+    @GET("/currencies")
+    suspend fun getCurrencies(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<List<CurrencyDto>>
+
+    @GET("/categories")
+    suspend fun getCategories(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<List<CategoryDto>>
+
+    @GET("/tags")
+    suspend fun getTags(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<List<TagDto>>
+
+    @GET("/transactions/{accountId}")
+    suspend fun getTransactions(
+        @Header("X-Database-Name") dbName: String,
+        @Path("accountId") accountId: Long,
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null,
+    ): Response<List<TransactionDto>>
+
+    @POST("/transactions")
+    suspend fun createTransaction(
+        @Header("X-Database-Name") dbName: String,
+        @Body body: TransactionCreateRequest,
+    ): Response<TransactionCreateResponse>
+
+    @PUT("/transactions/{id}")
+    suspend fun updateTransaction(
+        @Header("X-Database-Name") dbName: String,
+        @Path("id") id: Long,
+        @Body body: TransactionCreateRequest,
+    ): Response<StatusResponse>
+
+    @DELETE("/transactions/{id}")
+    suspend fun deleteTransaction(
+        @Header("X-Database-Name") dbName: String,
+        @Path("id") id: Long,
+    ): Response<StatusResponse>
+
+    @Multipart
+    @POST("/transactions/{transactionId}/attach")
+    suspend fun attachFile(
+        @Header("X-Database-Name") dbName: String,
+        @Path("transactionId") transactionId: Long,
+        @Part document: MultipartBody.Part,
+    ): Response<StatusResponse>
+
+    @Multipart
+    @POST("/transactions/attach-batch")
+    suspend fun attachFileBatch(
+        @Header("X-Database-Name") dbName: String,
+        @Part("transaction_ids") transactionIds: RequestBody,
+        @Part document: MultipartBody.Part,
+    ): Response<StatusResponse>
+}

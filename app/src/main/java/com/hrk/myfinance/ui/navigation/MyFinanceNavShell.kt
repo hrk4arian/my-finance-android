@@ -1,0 +1,169 @@
+package com.hrk.myfinance.ui.navigation
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Assessment
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.hrk.myfinance.AppContainer
+import com.hrk.myfinance.data.preferences.AppSettings
+import com.hrk.myfinance.sync.SyncScheduler
+import com.hrk.myfinance.ui.components.SyncQueueSheet
+import com.hrk.myfinance.ui.components.SyncStatusChip
+import com.hrk.myfinance.ui.screens.auth.LoginSettingsScreen
+import kotlinx.coroutines.launch
+
+sealed class TopRoute(val route: String, val label: String, val icon: ImageVector) {
+    data object Accounts : TopRoute("accounts", "Accounts", Icons.Rounded.AccountBalance)
+    data object Ledger : TopRoute("ledger", "Ledger", Icons.Rounded.ReceiptLong)
+    data object Portfolio : TopRoute("portfolio", "Portfolio", Icons.Rounded.Assessment)
+    data object Settings : TopRoute("settings", "Settings", Icons.Rounded.Settings)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MyFinanceNavShell(container: AppContainer) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route ?: TopRoute.Settings.route
+
+    val settings by container.settingsDataStore.settingsFlow.collectAsState(initial = AppSettings())
+    val isOnline by container.connectivityObserver.isOnline.collectAsState()
+    val queueItems by container.syncRepository.observeQueue().collectAsState(initial = emptyList())
+    var showSyncSheet by remember { mutableStateOf(false) }
+
+    val tabs = listOf(TopRoute.Accounts, TopRoute.Ledger, TopRoute.Portfolio, TopRoute.Settings)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("MyFinance", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = settings.activeDb,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                actions = {
+                    SyncStatusChip(
+                        isOnline = isOnline,
+                        queueItems = queueItems,
+                        onClick = { showSyncSheet = true },
+                        modifier = Modifier.padding(end = 12.dp),
+                    )
+                },
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                tabs.forEach { tab ->
+                    NavigationBarItem(
+                        selected = currentRoute == tab.route,
+                        onClick = {
+                            navController.navigate(tab.route) {
+                                popUpTo(navController.graph.startDestinationId) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = TopRoute.Accounts.route,
+            modifier = Modifier.padding(innerPadding),
+        ) {
+            composable(TopRoute.Accounts.route) {
+                PlaceholderScreen("Accounts & Register", "Phase 2 will render Accounts, Register & Entry/Split.")
+            }
+            composable(TopRoute.Ledger.route) {
+                PlaceholderScreen("Unified Ledger", "Phase 3 will render Ledger Report, Details & PDFs.")
+            }
+            composable(TopRoute.Portfolio.route) {
+                PlaceholderScreen("Consolidated Portfolio", "Phase 4 will render Portfolio & Networth.")
+            }
+            composable(TopRoute.Settings.route) {
+                LoginSettingsScreen(container = container, settings = settings)
+            }
+        }
+    }
+
+    if (showSyncSheet) {
+        SyncQueueSheet(
+            isOnline = isOnline,
+            queueItems = queueItems,
+            onSyncNow = { SyncScheduler.enqueueSync(context, replace = true) },
+            onRetryItem = { id ->
+                scope.launch {
+                    container.syncRepository.retryItem(id)
+                    SyncScheduler.enqueueSync(context, replace = true)
+                }
+            },
+            onRetryAll = {
+                scope.launch {
+                    container.syncRepository.retryAllFailed()
+                    SyncScheduler.enqueueSync(context, replace = true)
+                }
+            },
+            onDismiss = { showSyncSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun PlaceholderScreen(title: String, subtitle: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}

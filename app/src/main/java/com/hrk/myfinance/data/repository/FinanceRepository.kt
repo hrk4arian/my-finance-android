@@ -1,0 +1,392 @@
+package com.hrk.myfinance.data.repository
+
+import androidx.room.withTransaction
+import com.hrk.myfinance.data.local.AppDatabase
+import com.hrk.myfinance.data.local.entity.AccountEntity
+import com.hrk.myfinance.data.local.entity.BankReconcileLineEntity
+import com.hrk.myfinance.data.local.entity.CategoryEntity
+import com.hrk.myfinance.data.local.entity.CurrencyEntity
+import com.hrk.myfinance.data.local.entity.SyncOpType
+import com.hrk.myfinance.data.local.entity.SyncQueueEntity
+import com.hrk.myfinance.data.local.entity.SyncStatus
+import com.hrk.myfinance.data.local.entity.TagEntity
+import com.hrk.myfinance.data.local.entity.TransactionEntity
+import com.hrk.myfinance.data.remote.FinanceApiService
+import com.hrk.myfinance.data.remote.dto.QueuedSplitLinePayload
+import com.hrk.myfinance.data.remote.dto.QueuedTransactionPayload
+import com.hrk.myfinance.data.remote.dto.TransactionDto
+import com.hrk.myfinance.domain.MoneyMath
+import com.squareup.moshi.Moshi
+import kotlinx.coroutines.flow.Flow
+import java.util.UUID
+
+class FinanceRepository(
+    private val db: AppDatabase,
+    private val api: FinanceApiService,
+    private val moshi: Moshi,
+) {
+    private val accountDao = db.accountDao()
+    private val lookupDao = db.lookupDao()
+    private val txnDao = db.transactionDao()
+    private val queueDao = db.syncQueueDao()
+    private val payloadAdapter = moshi.adapter(QueuedTransactionPayload::class.java)
+    private val attachmentListAdapter = moshi.adapter<List<com.hrk.myfinance.data.remote.dto.AttachmentDto>>(
+        com.squareup.moshi.Types.newParameterizedType(
+            List::class.java,
+            com.hrk.myfinance.data.remote.dto.AttachmentDto::class.java,
+        ),
+    )
+
+    fun observeAccounts(dbName: String): Flow<List<AccountEntity>> =
+        accountDao.observeAccounts(dbName)
+
+    fun observeAccountTransactions(dbName: String, accountId: Long): Flow<List<TransactionEntity>> =
+        txnDao.observeAccountTransactions(dbName, accountId)
+
+    fun observeCategories(dbName: String): Flow<List<CategoryEntity>> =
+        lookupDao.observeCategories(dbName)
+
+    fun observeTags(dbName: String): Flow<List<TagEntity>> =
+        lookupDao.observeTags(dbName)
+
+    /**
+     * Effective account balance = server balance + net delta of local unsynced entries
+     * minus any synced rows queued for offline deletion (which are still in server balance).
+     * This prevents double-counting when mixing cached server balances and pending offline writes.
+     */
+    suspend fun getEffectiveBalance(dbName: String, accountId: Long): Double {
+        val serverBalance = accountDao.getAccount(dbName, accountId)?.balance ?: 0.0
+        val unsyncedDelta = txnDao.getUnsyncedNetDelta(dbName, accountId)
+        val pendingDeleteSum = txnDao.getPendingDeleteNetAmount(dbName, accountId)
+        return MoneyMath.fromPaise(
+            MoneyMath.toPaise(serverBalance) +
+                MoneyMath.toPaise(unsyncedDelta) -
+                MoneyMath.toPaise(pendingDeleteSum),
+        )
+    }
+
+    suspend fun refreshAccountsAndLookups(dbName: String): Result<Unit> = runCatching {
+        val accRes = api.getAccounts(dbName)
+        if (!accRes.isSuccessful) error("Accounts HTTP ${accRes.code()}")
+        val currRes = api.getCurrencies(dbName)
+        val catRes = api.getCategories(dbName)
+        val tagRes = api.getTags(dbName)
+
+        val accounts = accRes.body().orEmpty().map { dto ->
+            AccountEntity(
+                dbName = dbName,
+                id = dto.id,
+                name = dto.name,
+                type = dto.type,
+                balance = dto.balance,
+                currencyId = dto.currencyId,
+                currencyCode = dto.currencyCode ?: "INR",
+                currencySymbol = dto.currencySymbol ?: "₹",
+                exchangeRate = dto.exchangeRate ?: 1.0,
+                description = dto.description.orEmpty(),
+                member = dto.member.orEmpty(),
+                openingBalance = dto.openingBalance ?: 0.0,
+                openingDate = dto.openingDate,
+                hideInSidebar = dto.hideInSidebar == true,
+                excludeFromNetWorth = dto.excludeFromNetWorth == true,
+                isClosed = dto.isClosed == true,
+            )
+        }
+        accountDao.replaceForDb(dbName, accounts)
+
+        val currencies = if (currRes.isSuccessful) {
+            currRes.body().orEmpty().map { c ->
+                CurrencyEntity(dbName, c.id, c.name, c.code, c.symbol, c.exchangeRate, c.isHome, c.isActive)
+            }
+        } else {
+            emptyList()
+        }
+        val categories = if (catRes.isSuccessful) {
+            catRes.body().orEmpty().map { c -> CategoryEntity(dbName, c.id, c.name, c.type) }
+        } else {
+            emptyList()
+        }
+        val tags = if (tagRes.isSuccessful) {
+            tagRes.body().orEmpty().map { t -> TagEntity(dbName = dbName, serverId = t.id, name = t.name, member = t.member) }
+        } else {
+            emptyList()
+        }
+        if (currencies.isNotEmpty() || categories.isNotEmpty() || tags.isNotEmpty()) {
+            lookupDao.replaceAllLookups(dbName, currencies, categories, tags)
+        }
+    }
+
+    suspend fun refreshAccountTransactions(dbName: String, accountId: Long): Result<Unit> = runCatching {
+        val res = api.getTransactions(dbName, accountId)
+        if (!res.isSuccessful) error("Transactions HTTP ${res.code()}")
+        val dtos = res.body().orEmpty()
+        val entities = mutableListOf<TransactionEntity>()
+        val lines = mutableListOf<BankReconcileLineEntity>()
+
+        for (dto in dtos) {
+            entities.add(dto.toEntity(dbName))
+            dto.bankReconcileLines.orEmpty().forEach { ln ->
+                lines.add(
+                    BankReconcileLineEntity(
+                        localId = "$dbName:${dto.id}:${ln.id}",
+                        dbName = dbName,
+                        serverId = ln.id,
+                        accountId = dto.accountId,
+                        transactionServerId = dto.id,
+                        bankTxnDate = ln.bankTxnDate,
+                        bankValueDate = ln.bankValueDate,
+                        bankRefNo = ln.bankRefNo,
+                        bankNarration = ln.bankNarration,
+                        direction = ln.direction,
+                        amount = ln.amount,
+                        reconciledAt = ln.reconciledAt,
+                    ),
+                )
+            }
+        }
+        txnDao.mergeServerTransactions(dbName, accountId, entities, lines)
+    }
+
+    /**
+     * Save a new single transaction offline (Payment / Deposit / Transfer) inside one Room transaction.
+     */
+    suspend fun enqueueCreateSingle(
+        dbName: String,
+        payload: QueuedTransactionPayload,
+    ): String {
+        val clientUuid = UUID.randomUUID().toString()
+        val localId = UUID.randomUUID().toString()
+        val categoryText = if (payload.isTransfer && !payload.targetAccountName.isNullOrBlank()) {
+            "[${payload.targetAccountName.trim()}]"
+        } else {
+            payload.category
+        }
+
+        val entity = TransactionEntity(
+            localId = localId,
+            dbName = dbName,
+            serverId = null,
+            clientUuid = clientUuid,
+            accountId = payload.accountId,
+            date = payload.date,
+            payee = payload.payee,
+            category = categoryText,
+            tag = payload.tag,
+            memo = payload.memo,
+            parentMemo = payload.parentMemo,
+            amount = MoneyMath.round2(payload.amount),
+            syncStatus = SyncStatus.PENDING,
+        )
+        val queueItem = SyncQueueEntity(
+            clientUuid = clientUuid,
+            targetDb = dbName,
+            operationType = SyncOpType.CREATE_SINGLE,
+            accountId = payload.accountId,
+            payloadJson = payloadAdapter.toJson(payload),
+            status = SyncStatus.PENDING,
+        )
+        db.withTransaction {
+            txnDao.upsertAll(listOf(entity))
+            queueDao.insert(queueItem)
+        }
+        return clientUuid
+    }
+
+    /**
+     * Save an atomic [S-XXXX] split group offline inside one Room transaction.
+     */
+    suspend fun enqueueCreateSplitGroup(
+        dbName: String,
+        splitGroupCode: String,
+        payload: QueuedTransactionPayload,
+    ): String {
+        val clientUuid = UUID.randomUUID().toString()
+        val linesWithIds = payload.splitLines.map { line ->
+            if (line.localId.isBlank()) line.copy(localId = UUID.randomUUID().toString()) else line
+        }
+        val finalPayload = payload.copy(splitGroupCode = splitGroupCode, splitLines = linesWithIds)
+
+        val entities = linesWithIds.map { line ->
+            val cleanLineMemo = line.memo.trim()
+            val formattedMemo = if (cleanLineMemo.isNotEmpty()) {
+                "[$splitGroupCode] $cleanLineMemo"
+            } else {
+                "[$splitGroupCode]"
+            }
+            TransactionEntity(
+                localId = line.localId,
+                dbName = dbName,
+                serverId = null,
+                clientUuid = clientUuid,
+                accountId = payload.accountId,
+                date = payload.date,
+                payee = payload.payee,
+                category = if (line.isTransfer && !line.targetAccountName.isNullOrBlank()) {
+                    "[${line.targetAccountName.trim()}]"
+                } else {
+                    line.category
+                },
+                tag = line.tag.ifBlank { payload.tag },
+                memo = formattedMemo,
+                parentMemo = payload.parentMemo,
+                amount = MoneyMath.round2(line.amount),
+                splitGroupCode = splitGroupCode,
+                syncStatus = SyncStatus.PENDING,
+            )
+        }
+
+        val queueItem = SyncQueueEntity(
+            clientUuid = clientUuid,
+            targetDb = dbName,
+            operationType = SyncOpType.CREATE_SPLIT_GROUP,
+            accountId = payload.accountId,
+            splitGroupCode = splitGroupCode,
+            payloadJson = payloadAdapter.toJson(finalPayload),
+            status = SyncStatus.PENDING,
+        )
+
+        db.withTransaction {
+            txnDao.upsertAll(entities)
+            queueDao.insert(queueItem)
+        }
+        return clientUuid
+    }
+
+    /**
+     * Edit an existing transaction. If the row is still an unsynced local CREATE_SINGLE,
+     * coalesce the edit directly into its existing PENDING queue item.
+     */
+    suspend fun enqueueEditSingle(
+        dbName: String,
+        existingLocalId: String,
+        updatedPayload: QueuedTransactionPayload,
+    ) {
+        db.withTransaction {
+            val existing = txnDao.getByLocalId(existingLocalId) ?: return@withTransaction
+            val existingQueue = queueDao.getByClientUuid(existing.clientUuid)
+
+            if (existing.serverId == null && existingQueue != null &&
+                existingQueue.operationType == SyncOpType.CREATE_SINGLE &&
+                existingQueue.status == SyncStatus.PENDING
+            ) {
+                val updatedRow = existing.copy(
+                    date = updatedPayload.date,
+                    payee = updatedPayload.payee,
+                    category = updatedPayload.category,
+                    tag = updatedPayload.tag,
+                    memo = updatedPayload.memo,
+                    parentMemo = updatedPayload.parentMemo,
+                    amount = MoneyMath.round2(updatedPayload.amount),
+                    localUpdatedAt = System.currentTimeMillis(),
+                )
+                txnDao.upsertAll(listOf(updatedRow))
+                queueDao.update(
+                    existingQueue.copy(
+                        payloadJson = payloadAdapter.toJson(updatedPayload),
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            } else {
+                val newClientUuid = UUID.randomUUID().toString()
+                val updatedRow = existing.copy(
+                    clientUuid = newClientUuid,
+                    date = updatedPayload.date,
+                    payee = updatedPayload.payee,
+                    category = updatedPayload.category,
+                    tag = updatedPayload.tag,
+                    memo = updatedPayload.memo,
+                    parentMemo = updatedPayload.parentMemo,
+                    amount = MoneyMath.round2(updatedPayload.amount),
+                    syncStatus = SyncStatus.PENDING,
+                    syncError = null,
+                    localUpdatedAt = System.currentTimeMillis(),
+                )
+                txnDao.upsertAll(listOf(updatedRow))
+                queueDao.insert(
+                    SyncQueueEntity(
+                        clientUuid = newClientUuid,
+                        targetDb = dbName,
+                        operationType = SyncOpType.UPDATE_SINGLE,
+                        accountId = updatedPayload.accountId,
+                        payloadJson = payloadAdapter.toJson(updatedPayload.copy(serverId = existing.serverId)),
+                        status = SyncStatus.PENDING,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Delete a transaction offline:
+     * - If never synced to server (serverId == null), delete both local row and its queue item.
+     * - If synced on server (serverId != null), mark isPendingDelete = true so pull refreshes
+     *   cannot resurrect it before SyncWorker deletes it on the server.
+     */
+    suspend fun enqueueDeleteSingle(dbName: String, localId: String) {
+        db.withTransaction {
+            val existing = txnDao.getByLocalId(localId) ?: return@withTransaction
+            if (existing.serverId == null) {
+                txnDao.deleteByClientUuid(existing.clientUuid)
+                queueDao.deleteByClientUuid(existing.clientUuid)
+            } else {
+                val deleteClientUuid = UUID.randomUUID().toString()
+                txnDao.upsertAll(
+                    listOf(
+                        existing.copy(
+                            clientUuid = deleteClientUuid,
+                            isPendingDelete = true,
+                            syncStatus = SyncStatus.PENDING,
+                            syncError = null,
+                            localUpdatedAt = System.currentTimeMillis(),
+                        ),
+                    ),
+                )
+                val payload = QueuedTransactionPayload(
+                    accountId = existing.accountId,
+                    accountName = "",
+                    date = existing.date,
+                    payee = existing.payee,
+                    serverId = existing.serverId,
+                )
+                queueDao.insert(
+                    SyncQueueEntity(
+                        clientUuid = deleteClientUuid,
+                        targetDb = dbName,
+                        operationType = SyncOpType.DELETE_SINGLE,
+                        accountId = existing.accountId,
+                        payloadJson = payloadAdapter.toJson(payload),
+                        status = SyncStatus.PENDING,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun TransactionDto.toEntity(dbName: String): TransactionEntity {
+        val splitRegex = Regex("""^\[(S-[A-Za-z0-9]+)(?:\|[^\]]*)?\]""")
+        val splitCode = memo?.trimStart()?.let { splitRegex.find(it)?.groupValues?.getOrNull(1)?.uppercase() }
+        return TransactionEntity(
+            localId = "$dbName:$id",
+            dbName = dbName,
+            serverId = id,
+            clientUuid = "server:$dbName:$id",
+            accountId = accountId,
+            date = date.take(10),
+            payee = payee.orEmpty(),
+            category = category.orEmpty(),
+            tag = tag.orEmpty(),
+            memo = memo.orEmpty(),
+            parentMemo = parentMemo,
+            amount = amount,
+            attachmentsJson = attachmentListAdapter.toJson(attachments.orEmpty()),
+            splitGroupCode = splitCode,
+            isReconciled = isReconciled,
+            bankNarration = bankNarration,
+            bankRefNo = bankRefNo,
+            bankValueDate = bankValueDate,
+            reconciledAt = reconciledAt,
+            isPendingDelete = false,
+            syncStatus = SyncStatus.SYNCED,
+        )
+    }
+}

@@ -1,0 +1,368 @@
+package com.hrk.myfinance.data.repository
+
+import androidx.room.withTransaction
+import com.hrk.myfinance.data.local.AppDatabase
+import com.hrk.myfinance.data.local.entity.SyncOpType
+import com.hrk.myfinance.data.local.entity.SyncQueueEntity
+import com.hrk.myfinance.data.local.entity.SyncStatus
+import com.hrk.myfinance.data.remote.FinanceApiService
+import com.hrk.myfinance.data.remote.dto.QueuedTransactionPayload
+import com.hrk.myfinance.data.remote.dto.TransactionCreateRequest
+import com.squareup.moshi.Moshi
+import kotlinx.coroutines.flow.Flow
+import java.io.IOException
+import java.net.SocketTimeoutException
+
+sealed class SyncBatchOutcome {
+    data object AllDone : SyncBatchOutcome()
+    data object RetryLater : SyncBatchOutcome()
+    data object BlockedNeedsAuth : SyncBatchOutcome()
+}
+
+class SyncRepository(
+    private val db: AppDatabase,
+    private val api: FinanceApiService,
+    private val moshi: Moshi,
+) {
+    private val queueDao = db.syncQueueDao()
+    private val txnDao = db.transactionDao()
+    private val payloadAdapter = moshi.adapter(QueuedTransactionPayload::class.java)
+
+    fun observeQueue(): Flow<List<SyncQueueEntity>> = queueDao.observeAll()
+    fun observeActiveCount(): Flow<Int> = queueDao.observeActiveCount()
+
+    suspend fun retryItem(id: Long) {
+        val item = queueDao.getById(id) ?: return
+        queueDao.resetToPending(id)
+        txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.PENDING, null)
+    }
+
+    suspend fun retryAllFailed() {
+        val items = queueDao.getPendingFifo() // also reset non-pending retryables
+        queueDao.resetAllRetryableToPending()
+        items.forEach { txnDao.updateSyncStateByClientUuid(it.clientUuid, SyncStatus.PENDING, null) }
+    }
+
+    /**
+     * Drain SyncQueue strictly FIFO (ORDER BY id ASC).
+     * Each item targets its own SyncQueueEntity.targetDb via @Header("X-Database-Name").
+     */
+    suspend fun processQueueFifo(): SyncBatchOutcome {
+        val pending = queueDao.getPendingFifo()
+        if (pending.isEmpty()) return SyncBatchOutcome.AllDone
+
+        var shouldRetry = false
+        for (item in pending) {
+            queueDao.updateStatus(item.id, SyncStatus.SYNCING, item.retryCount, null, null)
+            txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.SYNCING, null)
+
+            val result = processSingleItem(item)
+            when (result) {
+                ItemResult.Success -> {
+                    queueDao.deleteById(item.id)
+                }
+                is ItemResult.AuthRequired -> {
+                    queueDao.updateStatus(
+                        id = item.id,
+                        status = SyncStatus.NEEDS_AUTH,
+                        retryCount = item.retryCount,
+                        lastError = result.message,
+                        httpStatus = result.httpCode,
+                    )
+                    txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.NEEDS_AUTH, result.message)
+                    return SyncBatchOutcome.BlockedNeedsAuth
+                }
+                is ItemResult.NeedsVerify -> {
+                    queueDao.updateStatus(
+                        id = item.id,
+                        status = SyncStatus.NEEDS_VERIFY,
+                        retryCount = item.retryCount + 1,
+                        lastError = result.message,
+                        httpStatus = null,
+                    )
+                    txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.NEEDS_VERIFY, result.message)
+                }
+                is ItemResult.PermanentFailure -> {
+                    queueDao.updateStatus(
+                        id = item.id,
+                        status = SyncStatus.FAILED,
+                        retryCount = item.retryCount + 1,
+                        lastError = result.message,
+                        httpStatus = result.httpCode,
+                    )
+                    txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.FAILED, result.message)
+                }
+                is ItemResult.TransientFailure -> {
+                    queueDao.updateStatus(
+                        id = item.id,
+                        status = SyncStatus.PENDING,
+                        retryCount = item.retryCount + 1,
+                        lastError = result.message,
+                        httpStatus = result.httpCode,
+                    )
+                    txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.PENDING, result.message)
+                    shouldRetry = true
+                    // Preserve strict FIFO ordering: stop processing later items until this head item succeeds.
+                    break
+                }
+            }
+        }
+
+        return if (shouldRetry) SyncBatchOutcome.RetryLater else SyncBatchOutcome.AllDone
+    }
+
+    private sealed class ItemResult {
+        data object Success : ItemResult()
+        data class TransientFailure(val message: String, val httpCode: Int? = null) : ItemResult()
+        data class PermanentFailure(val message: String, val httpCode: Int? = null) : ItemResult()
+        data class AuthRequired(val message: String, val httpCode: Int) : ItemResult()
+        data class NeedsVerify(val message: String) : ItemResult()
+    }
+
+    private suspend fun processSingleItem(item: SyncQueueEntity): ItemResult {
+        val payload = payloadAdapter.fromJson(item.payloadJson)
+            ?: return ItemResult.PermanentFailure("Corrupt queue payload")
+
+        val isNonIdempotentCreate = item.operationType == SyncOpType.CREATE_SINGLE ||
+            item.operationType == SyncOpType.CREATE_SPLIT_GROUP
+
+        return try {
+            when (item.operationType) {
+                SyncOpType.CREATE_SINGLE -> syncCreateSingle(item, payload)
+                SyncOpType.UPDATE_SINGLE -> syncUpdateSingle(item, payload)
+                SyncOpType.DELETE_SINGLE -> syncDeleteSingle(item, payload)
+                SyncOpType.CREATE_SPLIT_GROUP,
+                SyncOpType.UPDATE_SPLIT_GROUP -> syncSplitGroup(item, payload)
+                SyncOpType.DELETE_SPLIT_GROUP -> syncDeleteSplitGroup(item, payload)
+                SyncOpType.UPLOAD_RECEIPT -> ItemResult.Success // Implemented in Phase 5
+                else -> ItemResult.PermanentFailure("Unknown operation: ${item.operationType}")
+            }
+        } catch (ste: SocketTimeoutException) {
+            if (isNonIdempotentCreate) {
+                ItemResult.NeedsVerify(
+                    "Request timed out after send (${ste.message ?: "SocketTimeoutException"}). Verify on server before retrying to prevent duplicates.",
+                )
+            } else {
+                ItemResult.TransientFailure("Timeout: ${ste.message ?: "SocketTimeoutException"}")
+            }
+        } catch (ioe: IOException) {
+            ItemResult.TransientFailure("Network error: ${ioe.message ?: ioe.javaClass.simpleName}")
+        } catch (t: Throwable) {
+            ItemResult.PermanentFailure("Unexpected error: ${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    private suspend fun syncCreateSingle(
+        item: SyncQueueEntity,
+        payload: QueuedTransactionPayload,
+    ): ItemResult {
+        val req = TransactionCreateRequest(
+            accountId = payload.accountId,
+            date = payload.date,
+            payee = payload.payee,
+            category = if (payload.isTransfer && !payload.targetAccountName.isNullOrBlank()) {
+                "[${payload.targetAccountName.trim()}]"
+            } else {
+                payload.category
+            },
+            tag = payload.tag,
+            memo = payload.memo,
+            parentMemo = payload.parentMemo,
+            amount = payload.amount,
+        )
+        val res = api.createTransaction(item.targetDb, req)
+        if (!res.isSuccessful) {
+            return classifyHttpError(res.code(), res.errorBody()?.string())
+        }
+        val createdId = res.body()?.id
+
+        if (payload.isTransfer && payload.targetAccountId != null) {
+            val partnerReq = TransactionCreateRequest(
+                accountId = payload.targetAccountId,
+                date = payload.date,
+                payee = payload.payee,
+                category = "[${payload.accountName.trim()}]",
+                tag = payload.tag,
+                memo = payload.memo,
+                parentMemo = payload.parentMemo,
+                amount = -payload.amount,
+            )
+            val partnerRes = api.createTransaction(item.targetDb, partnerReq)
+            if (!partnerRes.isSuccessful) {
+                // Roll back the first leg so transfers never orphan a single leg.
+                if (createdId != null) {
+                    runCatching { api.deleteTransaction(item.targetDb, createdId) }
+                }
+                return classifyHttpError(partnerRes.code(), partnerRes.errorBody()?.string())
+            }
+        }
+
+        db.withTransaction {
+            val localRows = txnDao.getByClientUuid(item.clientUuid)
+            val updated = localRows.map {
+                it.copy(
+                    serverId = createdId ?: it.serverId,
+                    syncStatus = SyncStatus.SYNCED,
+                    syncError = null,
+                    localUpdatedAt = System.currentTimeMillis(),
+                )
+            }
+            if (updated.isNotEmpty()) txnDao.upsertAll(updated)
+        }
+        return ItemResult.Success
+    }
+
+    private suspend fun syncUpdateSingle(
+        item: SyncQueueEntity,
+        payload: QueuedTransactionPayload,
+    ): ItemResult {
+        val serverId = payload.serverId
+            ?: return ItemResult.PermanentFailure("Missing serverId for UPDATE_SINGLE")
+
+        val req = TransactionCreateRequest(
+            accountId = payload.accountId,
+            date = payload.date,
+            payee = payload.payee,
+            category = payload.category,
+            tag = payload.tag,
+            memo = payload.memo,
+            parentMemo = payload.parentMemo,
+            amount = payload.amount,
+        )
+        val res = api.updateTransaction(item.targetDb, serverId, req)
+        if (!res.isSuccessful) {
+            return classifyHttpError(res.code(), res.errorBody()?.string())
+        }
+        txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.SYNCED, null)
+        return ItemResult.Success
+    }
+
+    private suspend fun syncDeleteSingle(
+        item: SyncQueueEntity,
+        payload: QueuedTransactionPayload,
+    ): ItemResult {
+        val serverId = payload.serverId
+        if (serverId != null) {
+            val res = api.deleteTransaction(item.targetDb, serverId)
+            if (!res.isSuccessful && res.code() != 404) {
+                return classifyHttpError(res.code(), res.errorBody()?.string())
+            }
+        }
+        txnDao.deleteByClientUuid(item.clientUuid)
+        return ItemResult.Success
+    }
+
+    private suspend fun syncSplitGroup(
+        item: SyncQueueEntity,
+        payload: QueuedTransactionPayload,
+    ): ItemResult {
+        val createdServerIds = mutableListOf<Long>()
+        val lineIdMap = mutableMapOf<String, Long>()
+
+        for (line in payload.splitLines) {
+            val req = TransactionCreateRequest(
+                accountId = payload.accountId,
+                date = payload.date,
+                payee = payload.payee,
+                category = if (line.isTransfer && !line.targetAccountName.isNullOrBlank()) {
+                    "[${line.targetAccountName.trim()}]"
+                } else {
+                    line.category
+                },
+                tag = line.tag.ifBlank { payload.tag },
+                memo = line.memo,
+                parentMemo = payload.parentMemo,
+                amount = line.amount,
+            )
+
+            if (line.serverId != null) {
+                val res = api.updateTransaction(item.targetDb, line.serverId, req)
+                if (!res.isSuccessful) {
+                    rollbackCreatedLines(item.targetDb, createdServerIds)
+                    return classifyHttpError(res.code(), res.errorBody()?.string())
+                }
+                lineIdMap[line.localId] = line.serverId
+            } else {
+                val res = api.createTransaction(item.targetDb, req)
+                if (!res.isSuccessful) {
+                    rollbackCreatedLines(item.targetDb, createdServerIds)
+                    return classifyHttpError(res.code(), res.errorBody()?.string())
+                }
+                val newId = res.body()?.id
+                if (newId != null) {
+                    createdServerIds.add(newId)
+                    lineIdMap[line.localId] = newId
+                }
+            }
+
+            if (line.isTransfer && line.targetAccountId != null) {
+                val partnerReq = TransactionCreateRequest(
+                    accountId = line.targetAccountId,
+                    date = payload.date,
+                    payee = payload.payee,
+                    category = "[${payload.accountName.trim()}]",
+                    tag = line.tag.ifBlank { payload.tag },
+                    memo = line.memo,
+                    parentMemo = payload.parentMemo,
+                    amount = -line.amount,
+                )
+                val partnerRes = api.createTransaction(item.targetDb, partnerReq)
+                if (!partnerRes.isSuccessful) {
+                    rollbackCreatedLines(item.targetDb, createdServerIds)
+                    return classifyHttpError(partnerRes.code(), partnerRes.errorBody()?.string())
+                }
+                partnerRes.body()?.id?.let { createdServerIds.add(it) }
+            }
+        }
+
+        for (removedId in payload.removedServerIds) {
+            val delRes = api.deleteTransaction(item.targetDb, removedId)
+            if (!delRes.isSuccessful && delRes.code() != 404) {
+                return classifyHttpError(delRes.code(), delRes.errorBody()?.string())
+            }
+        }
+
+        db.withTransaction {
+            val existingRows = txnDao.getByClientUuid(item.clientUuid)
+            val updated = existingRows.map { row ->
+                row.copy(
+                    serverId = lineIdMap[row.localId] ?: row.serverId,
+                    syncStatus = SyncStatus.SYNCED,
+                    syncError = null,
+                    localUpdatedAt = System.currentTimeMillis(),
+                )
+            }
+            if (updated.isNotEmpty()) txnDao.upsertAll(updated)
+        }
+        return ItemResult.Success
+    }
+
+    private suspend fun syncDeleteSplitGroup(
+        item: SyncQueueEntity,
+        payload: QueuedTransactionPayload,
+    ): ItemResult {
+        for (sid in payload.removedServerIds) {
+            val res = api.deleteTransaction(item.targetDb, sid)
+            if (!res.isSuccessful && res.code() != 404) {
+                return classifyHttpError(res.code(), res.errorBody()?.string())
+            }
+        }
+        txnDao.deleteByClientUuid(item.clientUuid)
+        return ItemResult.Success
+    }
+
+    private suspend fun rollbackCreatedLines(targetDb: String, createdIds: List<Long>) {
+        for (id in createdIds) {
+            runCatching { api.deleteTransaction(targetDb, id) }
+        }
+    }
+
+    private fun classifyHttpError(code: Int, rawBody: String?): ItemResult {
+        val msg = "HTTP $code${rawBody?.take(180)?.let { ": $it" }.orEmpty()}"
+        return when {
+            code == 401 || code == 403 -> ItemResult.AuthRequired(msg, code)
+            code in 400..499 -> ItemResult.PermanentFailure(msg, code)
+            else -> ItemResult.TransientFailure(msg, code)
+        }
+    }
+}

@@ -95,10 +95,13 @@ fun MyFinanceNavShell(container: AppContainer) {
     val tabs = listOf(TopRoute.Accounts, TopRoute.Ledger, TopRoute.Portfolio, TopRoute.Settings)
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val barSurfaceColor = if (isDark) MaterialTheme.colorScheme.surface else Color.White
-    val hairlineColor = if (isDark) Color(0xFF232F44) else Color(0xFFE5E7EB)
-    val titleColor = if (isDark) MaterialTheme.colorScheme.onSurface else Color(0xFF0F172A)
-    val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF64748B)
-    val dbPillBg = if (isDark) Color(0xFF1E293B) else Color(0xFFF1F5F9)
+    val hairlineColor = if (isDark) Color(0xFF232F44) else Color(0xFFB8C7C0)
+    val titleColor = if (isDark) MaterialTheme.colorScheme.onSurface else Color(0xFF020617)
+    val mutedColor = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF334155)
+    val activeEmerald = if (isDark) Color(0xFF10B981) else Color(0xFF065F46)
+    val activeIndicator = if (isDark) Color(0xFF064E3B) else Color(0xFFD1FAE5)
+    val dbPillBg = if (isDark) Color(0xFF1E293B) else Color.White
+    val dbPillBorder = if (isDark) Color(0xFF2D3E58) else Color(0xFF065F46)
 
     Scaffold(
         topBar = {
@@ -120,7 +123,7 @@ fun MyFinanceNavShell(container: AppContainer) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = dbPillBg,
-                                border = BorderStroke(1.dp, hairlineColor),
+                                border = BorderStroke(1.dp, dbPillBorder),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -130,7 +133,7 @@ fun MyFinanceNavShell(container: AppContainer) {
                                     Icon(
                                         imageVector = Icons.Rounded.Storage,
                                         contentDescription = null,
-                                        tint = mutedColor,
+                                        tint = activeEmerald,
                                         modifier = Modifier.size(11.dp),
                                     )
                                     Text(
@@ -138,7 +141,7 @@ fun MyFinanceNavShell(container: AppContainer) {
                                         fontFamily = JetBrainsMono,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = mutedColor,
+                                        color = if (isDark) mutedColor else Color(0xFF0F172A),
                                     )
                                 }
                             }
@@ -184,14 +187,14 @@ fun MyFinanceNavShell(container: AppContainer) {
                                 Text(
                                     text = tab.label,
                                     fontFamily = PlusJakartaSans,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     fontSize = 11.sp,
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = titleColor,
-                                selectedTextColor = titleColor,
-                                indicatorColor = dbPillBg,
+                                selectedIconColor = activeEmerald,
+                                selectedTextColor = activeEmerald,
+                                indicatorColor = activeIndicator,
                                 unselectedIconColor = mutedColor,
                                 unselectedTextColor = mutedColor,
                             ),

@@ -216,21 +216,21 @@ fun rememberPortfolioPalette(): PortfolioPalette {
         } else {
             PortfolioPalette(
                 isDark = false,
-                screenBg = Color(0xFFF1F5F9),
+                screenBg = Color(0xFFEDF2F0),
                 cardBg = Color.White,
                 elevatedBg = Color(0xFFF8FAFC),
                 higherBg = Color(0xFFE2E8F0),
-                subtleBorder = Color(0xFFCBD5E1),
-                highlightBorder = Color(0xFF94A3B8),
-                textPrimary = Color(0xFF0F172A),
-                textSecondary = Color(0xFF334155),
-                textMuted = Color(0xFF475569),
+                subtleBorder = Color(0xFFB8C7C0),
+                highlightBorder = Color(0xFF64748B),
+                textPrimary = Color(0xFF020617),
+                textSecondary = Color(0xFF1E293B),
+                textMuted = Color(0xFF334155),
                 positiveText = Color(0xFF047857),
                 negativeText = Color(0xFFB91C1C),
-                drillDownBg = Color(0xFFF1F5F9),
+                drillDownBg = Color(0xFFEDF2F0),
                 drillDownSurface = Color.White,
                 drillDownSheetBg = Color.White,
-                drillDownDivider = Color(0xFFCBD5E1),
+                drillDownDivider = Color(0xFFB8C7C0),
             )
         }
     }

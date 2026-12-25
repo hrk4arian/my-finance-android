@@ -124,15 +124,15 @@ private fun rememberLedgerPalette(): LedgerPalette {
         } else {
             LedgerPalette(
                 isDark = false,
-                screenBg = Color(0xFFF7F8FA),
+                screenBg = Color(0xFFEDF2F0),
                 cardBg = Color.White,
-                border = Color(0xFFE5E7EB),
-                textPrimary = Color(0xFF0F172A),
-                textSecondary = Color(0xFF64748B),
-                emerald = Color(0xFF059669),
-                negative = Color(0xFFDC2626),
-                pillNeutralBg = Color(0xFFF1F5F9),
-                chipActiveBg = Color(0xFF0F172A),
+                border = Color(0xFFB8C7C0),
+                textPrimary = Color(0xFF020617),
+                textSecondary = Color(0xFF334155),
+                emerald = Color(0xFF047857),
+                negative = Color(0xFFB91C1C),
+                pillNeutralBg = Color(0xFFE2ECE8),
+                chipActiveBg = Color(0xFF064E3B),
                 chipActiveText = Color.White,
             )
         }
@@ -558,6 +558,7 @@ fun LedgerReportScreen(
                 shape = RoundedCornerShape(12.dp),
                 color = palette.cardBg,
                 border = BorderStroke(1.dp, palette.border),
+                shadowElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
@@ -630,6 +631,7 @@ fun LedgerReportScreen(
                         shape = RoundedCornerShape(12.dp),
                         color = palette.cardBg,
                         border = BorderStroke(1.dp, palette.border),
+                        shadowElevation = 2.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))

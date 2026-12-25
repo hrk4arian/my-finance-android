@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
@@ -96,16 +99,16 @@ private fun rememberAccountsPalette(): AccountsPalette {
         } else {
             AccountsPalette(
                 isDark = false,
-                screenBg = Color(0xFFF7F8FA),
+                screenBg = Color(0xFFEDF2F0),
                 cardBg = Color.White,
-                border = Color(0xFFE5E7EB),
-                textPrimary = Color(0xFF0F172A),
-                textSecondary = Color(0xFF64748B),
-                emerald = Color(0xFF059669),
-                negative = Color(0xFFDC2626),
-                chipActiveBg = Color(0xFF0F172A),
+                border = Color(0xFFB8C7C0),
+                textPrimary = Color(0xFF020617),
+                textSecondary = Color(0xFF334155),
+                emerald = Color(0xFF047857),
+                negative = Color(0xFFB91C1C),
+                chipActiveBg = Color(0xFF064E3B),
                 chipActiveText = Color.White,
-                pillNeutralBg = Color(0xFFF1F5F9),
+                pillNeutralBg = Color(0xFF065F46),
             )
         }
     }
@@ -232,8 +235,8 @@ fun AccountsScreen(
                 Surface(
                     shape = CircleShape,
                     color = palette.cardBg,
-                    border = BorderStroke(1.dp, palette.border),
-                    shadowElevation = 1.dp,
+                    border = BorderStroke(1.dp, if (palette.isDark) palette.border else Color(0xFF0F172A)),
+                    shadowElevation = 2.dp,
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
@@ -321,9 +324,9 @@ fun AccountsScreen(
                                         text = items.size.toString(),
                                         fontFamily = JetBrainsMono,
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = palette.textSecondary,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
                             }
@@ -359,7 +362,7 @@ private fun SegmentedModePill(
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = if (selected) palette.chipActiveBg else palette.cardBg,
-        border = if (selected) null else BorderStroke(1.dp, palette.border),
+        border = if (selected) null else BorderStroke(1.dp, if (palette.isDark) palette.border else Color(0xFF0F172A)),
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick),
@@ -368,13 +371,14 @@ private fun SegmentedModePill(
             text = label,
             fontFamily = PlusJakartaSans,
             fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
             color = if (selected) palette.chipActiveText else palette.textPrimary,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TotalNetWorthHeroCard(
     summary: AccountsNetWorthSummary,
@@ -383,78 +387,83 @@ private fun TotalNetWorthHeroCard(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = palette.cardBg,
-        border = BorderStroke(1.dp, palette.border),
+        color = Color(0xFF065F46),
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFF065F46), Color(0xFF059669)),
+                    ),
+                )
                 .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = "TOTAL NET WORTH",
-                    fontFamily = PlusJakartaSans,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.0.sp,
-                    color = palette.textSecondary,
-                )
-                Icon(
-                    imageVector = Icons.Rounded.AccountBalanceWallet,
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            Text(
-                text = if (privacyMasked) "₹••,•••.••" else AccountsSummaryCalculator.formatInr(summary.totalNetWorth),
-                fontFamily = JetBrainsMono,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.5).sp,
-                color = if (summary.totalNetWorth < -0.005) palette.negative else palette.textPrimary,
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = palette.pillNeutralBg,
-                    modifier = Modifier.weight(1f, fill = false),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = summary.breakdownText,
+                        text = "TOTAL NET WORTH",
                         fontFamily = PlusJakartaSans,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.0.sp,
+                        color = Color(0xFFD1FAE5),
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = Color(0xFFD1FAE5),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
-
                 Text(
-                    text = AccountsSummaryCalculator.formatRelativeFreshness(summary.latestUpdatedAt),
-                    fontFamily = PlusJakartaSans,
-                    fontSize = 11.sp,
-                    color = palette.textSecondary,
-                    maxLines = 1,
+                    text = if (privacyMasked) "₹••,•••.••" else AccountsSummaryCalculator.formatInr(summary.totalNetWorth),
+                    fontFamily = JetBrainsMono,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp,
+                    color = Color.White,
                 )
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.White,
+                    ) {
+                        Text(
+                            text = summary.breakdownText,
+                            fontFamily = PlusJakartaSans,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF065F46),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    Text(
+                        text = AccountsSummaryCalculator.formatRelativeFreshness(summary.latestUpdatedAt),
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFECFDF5),
+                        maxLines = 1,
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    )
+                }
             }
         }
     }
@@ -482,15 +491,15 @@ private fun AccountRowCard(
     val monogram = remember(account.name) {
         AccountsSummaryCalculator.deriveMonogram(account.name)
     }
-    val (avatarBg, avatarFg) = remember(monogram, palette.isDark) {
-        monogramTint(monogram, palette.isDark)
+    val (avatarBg, avatarFg) = remember(monogram) {
+        monogramTint(monogram)
     }
 
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = palette.cardBg,
         border = BorderStroke(1.dp, palette.border),
-        shadowElevation = 1.dp,
+        shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
@@ -531,7 +540,7 @@ private fun AccountRowCard(
                     text = account.name,
                     fontFamily = PlusJakartaSans,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -548,6 +557,7 @@ private fun AccountRowCard(
                         text = subtitle,
                         fontFamily = PlusJakartaSans,
                         fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
                         color = palette.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -564,7 +574,7 @@ private fun AccountRowCard(
                             text = "$pendingCount pending ($deltaTxt)",
                             fontFamily = JetBrainsMono,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
@@ -582,24 +592,14 @@ private fun AccountRowCard(
     }
 }
 
-private fun monogramTint(monogram: String, isDark: Boolean): Pair<Color, Color> {
-    val palette = if (isDark) {
-        listOf(
-            Color(0xFF064E3B) to Color(0xFF34D399),
-            Color(0xFF164E63) to Color(0xFF22D3EE),
-            Color(0xFF1E3A8A) to Color(0xFF93C5FD),
-            Color(0xFF78350F) to Color(0xFFFBBF24),
-            Color(0xFF4C1D95) to Color(0xFFC4B5FD),
-        )
-    } else {
-        listOf(
-            Color(0xFFECFDF5) to Color(0xFF059669),
-            Color(0xFFECFEFF) to Color(0xFF0891B2),
-            Color(0xFFEFF6FF) to Color(0xFF2563EB),
-            Color(0xFFFFFBEB) to Color(0xFFD97706),
-            Color(0xFFF5F3FF) to Color(0xFF7C3AED),
-        )
-    }
+private fun monogramTint(monogram: String): Pair<Color, Color> {
+    val palette = listOf(
+        Color(0xFF059669) to Color.White,
+        Color(0xFF0284C7) to Color.White,
+        Color(0xFF2563EB) to Color.White,
+        Color(0xFFD97706) to Color.White,
+        Color(0xFF7C3AED) to Color.White,
+    )
     val idx = (monogram.hashCode() and 0x7FFFFFFF) % palette.size
     return palette[idx]
 }

@@ -680,7 +680,7 @@ private fun PortfolioControlsRow(
                         .clip(RoundedCornerShape(9.dp))
                         .background(
                             if (selected) {
-                                if (palette.isDark) PortfolioEmeraldPrimary.copy(alpha = 0.24f) else Color(0xFF0F172A)
+                                if (palette.isDark) PortfolioEmeraldPrimary.copy(alpha = 0.24f) else Color(0xFF064E3B)
                             } else {
                                 Color.Transparent
                             },
@@ -820,7 +820,7 @@ private fun HeroInvestmentCard(
                 .fillMaxWidth()
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(Color(0xFF065F46), Color(0xFF047857)),
+                        colors = listOf(Color(0xFF065F46), Color(0xFF059669)),
                     ),
                 )
                 .padding(18.dp),
@@ -979,7 +979,7 @@ private fun AssetAllocationCard(
         shape = RoundedCornerShape(20.dp),
         color = palette.cardBg,
         border = BorderStroke(1.dp, palette.subtleBorder),
-        shadowElevation = 1.dp,
+        shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -1036,7 +1036,7 @@ private fun AssetGroupSummaryCard(
         shape = RoundedCornerShape(16.dp),
         color = palette.cardBg,
         border = BorderStroke(1.dp, palette.subtleBorder),
-        shadowElevation = 1.dp,
+        shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))

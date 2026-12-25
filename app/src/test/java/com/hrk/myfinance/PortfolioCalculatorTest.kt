@@ -130,4 +130,60 @@ class PortfolioCalculatorTest {
         assertEquals(0.0, totals.totalPnlPct, 0.001)
         assertEquals(50.0, totals.dayGain, 0.001)
     }
+
+    @Test
+    fun allocationSlices_useHoldingsOnlyAndSumTo100Percent() {
+        val holdings = sampleHoldings()
+        val slices = PortfolioCalculator.computeAllocationSlices(holdings)
+
+        assertEquals(listOf("Equity", "Mutual Funds"), slices.map { it.groupKey })
+        assertEquals(24000.0, slices[0].amount, 0.001)
+        assertEquals(6000.0, slices[1].amount, 0.001)
+        assertEquals(80.0, slices[0].percentage, 0.01)
+        assertEquals(20.0, slices[1].percentage, 0.01)
+        assertEquals(100.0, slices.sumOf { it.percentage }, 0.05)
+
+        val hrkSlices = PortfolioCalculator.computeAllocationSlices(holdings, memberFilter = "HRK")
+        assertEquals(16000.0, hrkSlices.first { it.groupKey == "Equity" }.amount, 0.001)
+        assertEquals(6000.0, hrkSlices.first { it.groupKey == "Mutual Funds" }.amount, 0.001)
+        assertEquals(100.0, hrkSlices.sumOf { it.percentage }, 0.05)
+    }
+
+    @Test
+    fun memberChips_andAssetGroups_matchFilteredTotals() {
+        val holdings = sampleHoldings()
+        val chips = PortfolioCalculator.computeMemberChips(holdings)
+
+        assertEquals(2, chips.size)
+        assertEquals("HRK", chips[0].memberId)
+        assertEquals(22000.0, chips[0].marketValue, 0.001)
+        assertEquals("AHK", chips[1].memberId)
+        assertEquals(8000.0, chips[1].marketValue, 0.001)
+
+        chips.forEach { chip ->
+            val (totals, _) = PortfolioCalculator.compute(holdings, memberFilter = chip.memberId)
+            assertEquals(chip.marketValue, totals.currentValue, 0.001)
+        }
+
+        val (_, rows) = PortfolioCalculator.compute(holdings, isSummaryMode = false)
+        val groups = PortfolioCalculator.computeAssetGroups(rows)
+        assertEquals(2, groups.size)
+        assertEquals("Equity", groups[0].groupKey)
+        assertEquals(2, groups[0].holdings.size)
+        assertEquals(24000.0, groups[0].totalMarketValue, 0.001)
+        assertEquals(80.0, groups[0].sharePct, 0.01)
+    }
+
+    @Test
+    fun indianInrFormatting_formatsLakhsCroresAndGrouping() {
+        assertEquals("₹15,24,500.00", PortfolioCalculator.formatIndianInr(1524500.0, withDecimals = true))
+        assertEquals("₹15,24,500", PortfolioCalculator.formatIndianInr(1524500.0, withDecimals = false))
+        assertEquals("-₹50,000.00", PortfolioCalculator.formatIndianInr(-50000.0, withDecimals = true))
+        assertEquals("+₹12,345", PortfolioCalculator.formatIndianInr(12345.0, withDecimals = false, showSign = true))
+
+        assertEquals("₹1.52Cr", PortfolioCalculator.formatCompactInr(1_52_00_000.0, decimals = 2))
+        assertEquals("₹15.2L", PortfolioCalculator.formatCompactInr(15_20_000.0, decimals = 1))
+        assertEquals("+₹45.5K", PortfolioCalculator.formatCompactInr(45_500.0, showSign = true))
+        assertEquals("₹850", PortfolioCalculator.formatCompactInr(850.0))
+    }
 }

@@ -153,6 +153,8 @@ fun MyFinanceNavShell(container: AppContainer) {
                     container = container,
                     dbName = settings.activeDb,
                     isOnline = isOnline,
+                    queueItems = queueItems,
+                    onOpenSyncQueue = { showSyncSheet = true },
                 )
             }
             composable(TopRoute.Settings.route) {

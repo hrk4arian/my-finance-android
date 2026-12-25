@@ -433,6 +433,7 @@ fun LedgerReportScreen(
                                         reconcileLines = recLines,
                                         syncStatus = matched?.syncStatus ?: SyncStatus.SYNCED,
                                         syncError = matched?.syncError,
+                                        attachments = container.receiptRepository.parseAttachments(matched?.attachmentsJson),
                                     )
                                 }
                             },
@@ -587,6 +588,11 @@ fun LedgerReportScreen(
             model = model,
             onDismiss = { detailsModel = null },
             onEdit = detailsEditAction,
+            imageLoader = container.imageLoader,
+            baseUrl = container.activeBaseUrlRef.get(),
+            onOpenLocalFile = { file, mime ->
+                context.startActivity(container.receiptRepository.openFileIntent(file, mime))
+            },
         )
     }
 

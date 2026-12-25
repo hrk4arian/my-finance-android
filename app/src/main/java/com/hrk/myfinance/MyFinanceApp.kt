@@ -1,6 +1,7 @@
 package com.hrk.myfinance
 
 import android.app.Application
+import coil.ImageLoader
 import com.hrk.myfinance.data.local.AppDatabase
 import com.hrk.myfinance.data.preferences.AppSettings
 import com.hrk.myfinance.data.preferences.SettingsDataStore
@@ -9,6 +10,7 @@ import com.hrk.myfinance.data.remote.NetworkModule
 import com.hrk.myfinance.data.repository.FinanceRepository
 import com.hrk.myfinance.data.repository.PdfCacheRepository
 import com.hrk.myfinance.data.repository.PortfolioRepository
+import com.hrk.myfinance.data.repository.ReceiptRepository
 import com.hrk.myfinance.data.repository.SyncRepository
 import com.hrk.myfinance.sync.ConnectivityObserver
 import com.hrk.myfinance.sync.SyncScheduler
@@ -43,6 +45,10 @@ class AppContainer(application: Application) {
     val syncRepository = SyncRepository(database, apiService, moshi)
     val pdfCacheRepository = PdfCacheRepository(application, database, apiService)
     val portfolioRepository = PortfolioRepository(database, apiService, settingsDataStore)
+    val receiptRepository = ReceiptRepository(application, database, moshi)
+    val imageLoader: ImageLoader = ImageLoader.Builder(application)
+        .okHttpClient { NetworkModule.createOkHttpClient(activeBaseUrlRef, activeDbRef, deviceKeyRef) }
+        .build()
     val connectivityObserver = ConnectivityObserver(application)
 
     init {

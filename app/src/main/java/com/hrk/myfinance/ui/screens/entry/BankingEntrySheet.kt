@@ -1,6 +1,10 @@
 package com.hrk.myfinance.ui.screens.entry
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,8 +17,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenuItem
@@ -216,6 +222,17 @@ fun BankingEntrySheet(
     var payeeExpanded by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    val stagedReceipts = remember { mutableStateListOf<com.hrk.myfinance.data.repository.StagedReceipt>() }
+
+    val docPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            container.receiptRepository.stageUri(dbName, uri)
+                .onSuccess { stagedReceipts.add(it) }
+                .onFailure { errorMsg = it.message ?: "Failed to stage attachment" }
+        }
+    }
 
     val payeeSuggestions = remember(activeTransactions, allDbTransactions) {
         PayeeHistoryResolver.buildPayeeSuggestions(activeTransactions, allDbTransactions)
@@ -505,6 +522,41 @@ fun BankingEntrySheet(
                 }
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedButton(
+                    onClick = { docPickerLauncher.launch(arrayOf("image/*", "application/pdf")) },
+                ) {
+                    Icon(Icons.Rounded.AttachFile, contentDescription = null)
+                    Text("Attach Receipt", modifier = Modifier.padding(start = 6.dp))
+                }
+                if (stagedReceipts.isNotEmpty()) {
+                    Text(
+                        text = "${stagedReceipts.size} staged",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            if (stagedReceipts.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    stagedReceipts.forEachIndexed { idx, rec ->
+                        AssistChip(
+                            onClick = { stagedReceipts.removeAt(idx) },
+                            label = { Text(rec.originalName) },
+                            trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove") },
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(4.dp))
 
             Row(
@@ -583,8 +635,30 @@ fun BankingEntrySheet(
 
                                 busy = true
                                 when (target) {
-                                    is EntryTarget.NewSingle -> container.financeRepository.enqueueCreateSingle(dbName, payload)
-                                    is EntryTarget.EditSingle -> container.financeRepository.enqueueEditSingle(dbName, target.txn.localId, payload)
+                                    is EntryTarget.NewSingle -> {
+                                        val parentUuid = container.financeRepository.enqueueCreateSingle(dbName, payload)
+                                        stagedReceipts.forEach { rec ->
+                                            container.receiptRepository.enqueueReceiptForClientUuid(
+                                                dbName = dbName,
+                                                parentClientUuid = parentUuid,
+                                                accountId = initialAccount.id,
+                                                splitGroupCode = null,
+                                                staged = rec,
+                                            )
+                                        }
+                                    }
+                                    is EntryTarget.EditSingle -> {
+                                        container.financeRepository.enqueueEditSingle(dbName, target.txn.localId, payload)
+                                        stagedReceipts.forEach { rec ->
+                                            container.receiptRepository.enqueueReceiptForTransaction(
+                                                dbName = dbName,
+                                                localTransactionId = target.txn.localId,
+                                                accountId = initialAccount.id,
+                                                splitGroupCode = null,
+                                                staged = rec,
+                                            )
+                                        }
+                                    }
                                     is EntryTarget.EditSplit -> Unit
                                 }
                                 SyncScheduler.enqueueSync(context)
@@ -638,8 +712,29 @@ fun BankingEntrySheet(
                                 busy = true
                                 if (target is EntryTarget.EditSplit) {
                                     container.financeRepository.enqueueEditSplitGroup(dbName, initialAccount.id, batchCode, payload)
+                                    val firstLocalId = target.subTxns.firstOrNull()?.localId.orEmpty()
+                                    if (firstLocalId.isNotBlank()) {
+                                        stagedReceipts.forEach { rec ->
+                                            container.receiptRepository.enqueueReceiptForTransaction(
+                                                dbName = dbName,
+                                                localTransactionId = firstLocalId,
+                                                accountId = initialAccount.id,
+                                                splitGroupCode = batchCode,
+                                                staged = rec,
+                                            )
+                                        }
+                                    }
                                 } else {
-                                    container.financeRepository.enqueueCreateSplitGroup(dbName, batchCode, payload)
+                                    val parentUuid = container.financeRepository.enqueueCreateSplitGroup(dbName, batchCode, payload)
+                                    stagedReceipts.forEach { rec ->
+                                        container.receiptRepository.enqueueReceiptForClientUuid(
+                                            dbName = dbName,
+                                            parentClientUuid = parentUuid,
+                                            accountId = initialAccount.id,
+                                            splitGroupCode = batchCode,
+                                            staged = rec,
+                                        )
+                                    }
                                 }
                                 SyncScheduler.enqueueSync(context)
                                 busy = false

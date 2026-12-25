@@ -1,7 +1,10 @@
 package com.hrk.myfinance.ui.components
 
-import androidx.compose.foundation.background
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,11 +13,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -34,16 +40,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.ImageLoader
+import coil.compose.AsyncImage
 import com.hrk.myfinance.data.local.entity.BankReconcileLineEntity
 import com.hrk.myfinance.data.local.entity.SyncStatus
 import com.hrk.myfinance.data.local.entity.TransactionEntity
+import com.hrk.myfinance.data.remote.dto.AttachmentDto
 import com.hrk.myfinance.domain.SplitMath
 import com.hrk.myfinance.ui.screens.accounts.formatCurrency
+import java.io.File
 import kotlin.math.abs
 
 data class TransactionDetailsModel(
@@ -68,6 +81,7 @@ data class TransactionDetailsModel(
     val reconcileLines: List<BankReconcileLineEntity>,
     val syncStatus: String,
     val syncError: String?,
+    val attachments: List<AttachmentDto> = emptyList(),
 )
 
 object ReconciliationDisplayHelper {
@@ -95,7 +109,17 @@ fun TransactionDetailsSheet(
     model: TransactionDetailsModel,
     onDismiss: () -> Unit,
     onEdit: (() -> Unit)?,
+    imageLoader: ImageLoader? = null,
+    baseUrl: String = "",
+    onOpenLocalFile: ((File, String) -> Unit)? = null,
+    onAttachReceipt: ((Uri) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val attachLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri: Uri? ->
+        if (uri != null) onAttachReceipt?.invoke(uri)
+    }
     var splitExpanded by remember(model.serverId, model.splitId) { mutableStateOf(true) }
     val heroBg = Color(0xFF143D2B)
     val heroBorder = Color(0xFF1E4F39)
@@ -317,6 +341,90 @@ fun TransactionDetailsSheet(
             }
 
             // Notes & Dynamic Bank Reconciliation Card
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "RECEIPTS & ATTACHMENTS (${model.attachments.size})",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (onAttachReceipt != null) {
+                    OutlinedButton(
+                        onClick = { attachLauncher.launch(arrayOf("image/*", "application/pdf")) },
+                    ) {
+                        Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Text("Attach Receipt", modifier = Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            if (model.attachments.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    model.attachments.forEach { att ->
+                        val localFile = att.localPath?.let { File(it) }?.takeIf { it.exists() }
+                        val remoteUrl = att.path?.takeIf { it.isNotBlank() && baseUrl.isNotBlank() }?.let { "${baseUrl.trimEnd('/')}$it" }
+                        val isPdf = (att.mimeType?.contains("pdf", ignoreCase = true) == true) ||
+                            (att.originalName ?: att.filename ?: "").endsWith(".pdf", ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .width(128.dp)
+                                .clickable(enabled = localFile != null && onOpenLocalFile != null) {
+                                    if (localFile != null && onOpenLocalFile != null) {
+                                        onOpenLocalFile(localFile, att.mimeType ?: if (isPdf) "application/pdf" else "image/*")
+                                    }
+                                },
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (!isPdf && imageLoader != null && (localFile != null || remoteUrl != null)) {
+                                    AsyncImage(
+                                        model = localFile ?: remoteUrl,
+                                        imageLoader = imageLoader,
+                                        contentDescription = att.originalName ?: att.filename,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(72.dp)
+                                            .clip(RoundedCornerShape(8.dp)),
+                                    )
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(28.dp))
+                                    }
+                                }
+                                Text(
+                                    text = att.originalName ?: att.filename ?: "Receipt",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (att.pendingUpload) {
+                                    Surface(color = Color(0xFFDBEAFE), contentColor = Color(0xFF1E40AF), shape = RoundedCornerShape(4.dp)) {
+                                        Text(
+                                            text = "Pending Upload",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Text(
                 text = "NOTES & RECONCILIATION",
                 style = MaterialTheme.typography.labelSmall,

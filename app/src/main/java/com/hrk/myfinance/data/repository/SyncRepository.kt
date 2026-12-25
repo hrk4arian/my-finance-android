@@ -6,10 +6,17 @@ import com.hrk.myfinance.data.local.entity.SyncOpType
 import com.hrk.myfinance.data.local.entity.SyncQueueEntity
 import com.hrk.myfinance.data.local.entity.SyncStatus
 import com.hrk.myfinance.data.remote.FinanceApiService
+import com.hrk.myfinance.data.remote.dto.AttachmentDto
 import com.hrk.myfinance.data.remote.dto.QueuedTransactionPayload
 import com.hrk.myfinance.data.remote.dto.TransactionCreateRequest
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import kotlinx.coroutines.flow.Flow
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 
@@ -27,6 +34,9 @@ class SyncRepository(
     private val queueDao = db.syncQueueDao()
     private val txnDao = db.transactionDao()
     private val payloadAdapter = moshi.adapter(QueuedTransactionPayload::class.java)
+    private val attachmentListAdapter = moshi.adapter<List<AttachmentDto>>(
+        Types.newParameterizedType(List::class.java, AttachmentDto::class.java),
+    )
 
     fun observeQueue(): Flow<List<SyncQueueEntity>> = queueDao.observeAll()
     fun observeActiveCount(): Flow<Int> = queueDao.observeActiveCount()
@@ -41,6 +51,14 @@ class SyncRepository(
         val items = queueDao.getPendingFifo() // also reset non-pending retryables
         queueDao.resetAllRetryableToPending()
         items.forEach { txnDao.updateSyncStateByClientUuid(it.clientUuid, SyncStatus.PENDING, null) }
+    }
+
+    suspend fun discardItem(id: Long) {
+        val item = queueDao.getById(id) ?: return
+        queueDao.deleteById(id)
+        if (item.operationType != SyncOpType.UPLOAD_RECEIPT) {
+            txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.FAILED, "Discarded from sync queue")
+        }
     }
 
     /**
@@ -92,6 +110,16 @@ class SyncRepository(
                     )
                     txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.FAILED, result.message)
                 }
+                ItemResult.Deferred -> {
+                    // Parent transaction is still unsynced/blocked; leave UPLOAD_RECEIPT PENDING without burning retries.
+                    queueDao.updateStatus(
+                        id = item.id,
+                        status = SyncStatus.PENDING,
+                        retryCount = item.retryCount,
+                        lastError = null,
+                        httpStatus = null,
+                    )
+                }
                 is ItemResult.TransientFailure -> {
                     queueDao.updateStatus(
                         id = item.id,
@@ -113,6 +141,7 @@ class SyncRepository(
 
     private sealed class ItemResult {
         data object Success : ItemResult()
+        data object Deferred : ItemResult()
         data class TransientFailure(val message: String, val httpCode: Int? = null) : ItemResult()
         data class PermanentFailure(val message: String, val httpCode: Int? = null) : ItemResult()
         data class AuthRequired(val message: String, val httpCode: Int) : ItemResult()
@@ -134,7 +163,7 @@ class SyncRepository(
                 SyncOpType.CREATE_SPLIT_GROUP,
                 SyncOpType.UPDATE_SPLIT_GROUP -> syncSplitGroup(item, payload)
                 SyncOpType.DELETE_SPLIT_GROUP -> syncDeleteSplitGroup(item, payload)
-                SyncOpType.UPLOAD_RECEIPT -> ItemResult.Success // Implemented in Phase 5
+                SyncOpType.UPLOAD_RECEIPT -> syncUploadReceipt(item, payload)
                 else -> ItemResult.PermanentFailure("Unknown operation: ${item.operationType}")
             }
         } catch (ste: SocketTimeoutException) {
@@ -354,6 +383,81 @@ class SyncRepository(
             }
         }
         txnDao.deleteByClientUuid(item.clientUuid)
+        return ItemResult.Success
+    }
+
+    private suspend fun syncUploadReceipt(
+        item: SyncQueueEntity,
+        payload: QueuedTransactionPayload,
+    ): ItemResult {
+        val localPath = payload.localReceiptPath
+            ?: return ItemResult.PermanentFailure("Missing localReceiptPath")
+        val file = File(localPath)
+        if (!file.exists()) {
+            return ItemResult.PermanentFailure("Staged receipt file missing: ${file.name}")
+        }
+
+        val targetRows = if (!item.splitGroupCode.isNullOrBlank()) {
+            txnDao.getSplitGroupRows(item.targetDb, item.accountId, item.splitGroupCode)
+        } else {
+            listOfNotNull(payload.localTransactionId?.let { txnDao.getByLocalId(it) })
+        }
+        if (targetRows.isEmpty()) {
+            return ItemResult.PermanentFailure("Parent transaction not found for receipt upload")
+        }
+
+        val blocked = targetRows.any {
+            it.serverId == null ||
+                it.syncStatus == SyncStatus.FAILED ||
+                it.syncStatus == SyncStatus.NEEDS_VERIFY ||
+                it.syncStatus == SyncStatus.NEEDS_AUTH
+        }
+        if (blocked) {
+            return ItemResult.Deferred
+        }
+
+        val serverIds = targetRows.mapNotNull { it.serverId }.distinct()
+        val mime = payload.receiptMimeType ?: "application/octet-stream"
+        val origName = payload.receiptOriginalName ?: file.name
+        val reqBody = file.asRequestBody(mime.toMediaTypeOrNull())
+        val part = MultipartBody.Part.createFormData("document", origName, reqBody)
+
+        val res = if (serverIds.size > 1) {
+            val idsBody = serverIds.joinToString(",").toRequestBody("text/plain".toMediaTypeOrNull())
+            api.attachFileBatch(item.targetDb, idsBody, part)
+        } else {
+            api.attachFile(item.targetDb, serverIds.first(), part)
+        }
+
+        if (!res.isSuccessful) {
+            return classifyHttpError(res.code(), res.errorBody()?.string())
+        }
+
+        val serverFile = res.body()?.file
+        db.withTransaction {
+            val freshRows = if (!item.splitGroupCode.isNullOrBlank()) {
+                txnDao.getSplitGroupRows(item.targetDb, item.accountId, item.splitGroupCode)
+            } else {
+                listOfNotNull(payload.localTransactionId?.let { txnDao.getByLocalId(it) })
+            }
+            val updated = freshRows.map { row ->
+                val list = runCatching { attachmentListAdapter.fromJson(row.attachmentsJson).orEmpty() }.getOrDefault(emptyList())
+                val reconciled = list.map { att ->
+                    if (att.clientUuid == item.clientUuid || att.localPath == localPath) {
+                        att.copy(
+                            filename = serverFile?.filename ?: att.filename,
+                            path = serverFile?.path ?: att.path,
+                            uploadedAt = serverFile?.uploadedAt ?: att.uploadedAt,
+                            pendingUpload = false,
+                        )
+                    } else {
+                        att
+                    }
+                }
+                row.copy(attachmentsJson = attachmentListAdapter.toJson(reconciled))
+            }
+            if (updated.isNotEmpty()) txnDao.upsertAll(updated)
+        }
         return ItemResult.Success
     }
 

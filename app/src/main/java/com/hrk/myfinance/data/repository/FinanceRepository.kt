@@ -193,7 +193,14 @@ class FinanceRepository(
         val lines = mutableListOf<BankReconcileLineEntity>()
 
         for (dto in dtos) {
-            entities.add(dto.toEntity(dbName))
+            val existing = txnDao.getByServerId(dbName, dto.id)
+            val pendingAtts = existing?.let { row ->
+                runCatching { attachmentListAdapter.fromJson(row.attachmentsJson).orEmpty() }
+                    .getOrDefault(emptyList())
+                    .filter { it.pendingUpload }
+            }.orEmpty()
+            val mergedAtts = (dto.attachments.orEmpty() + pendingAtts).distinctBy { it.clientUuid ?: it.filename ?: it.originalName }
+            entities.add(dto.toEntity(dbName, mergedAtts))
             dto.bankReconcileLines.orEmpty().forEach { ln ->
                 lines.add(
                     BankReconcileLineEntity(
@@ -581,7 +588,10 @@ class FinanceRepository(
         }
     }
 
-    private fun TransactionDto.toEntity(dbName: String): TransactionEntity {
+    private fun TransactionDto.toEntity(
+        dbName: String,
+        mergedAttachments: List<com.hrk.myfinance.data.remote.dto.AttachmentDto> = attachments.orEmpty(),
+    ): TransactionEntity {
         val splitRegex = Regex("""^\[(S-[A-Za-z0-9]+)(?:\|[^\]]*)?\]""")
         val splitCode = memo?.trimStart()?.let { splitRegex.find(it)?.groupValues?.getOrNull(1)?.uppercase() }
         return TransactionEntity(
@@ -597,7 +607,7 @@ class FinanceRepository(
             memo = memo.orEmpty(),
             parentMemo = parentMemo,
             amount = amount,
-            attachmentsJson = attachmentListAdapter.toJson(attachments.orEmpty()),
+            attachmentsJson = attachmentListAdapter.toJson(mergedAttachments),
             splitGroupCode = splitCode,
             isReconciled = isReconciled,
             bankNarration = bankNarration,

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -18,6 +19,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -33,8 +38,10 @@ fun SyncQueueSheet(
     onSyncNow: () -> Unit,
     onRetryItem: (Long) -> Unit,
     onRetryAll: () -> Unit,
+    onDiscardItem: (Long) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    var confirmDiscardId by remember { mutableStateOf<Long?>(null) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -127,6 +134,9 @@ fun SyncQueueSheet(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.End,
                                     ) {
+                                        TextButton(onClick = { confirmDiscardId = item.id }) {
+                                            Text("Discard", color = MaterialTheme.colorScheme.error)
+                                        }
                                         TextButton(onClick = { onRetryItem(item.id) }) {
                                             Text("Retry")
                                         }
@@ -139,5 +149,24 @@ fun SyncQueueSheet(
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
+    }
+
+    confirmDiscardId?.let { idToDiscard ->
+        AlertDialog(
+            onDismissRequest = { confirmDiscardId = null },
+            title = { Text("Discard Queued Item?") },
+            text = { Text("This will remove the item from the sync queue without uploading it to the server.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDiscardItem(idToDiscard)
+                        confirmDiscardId = null
+                    },
+                ) { Text("Discard", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscardId = null }) { Text("Cancel") }
+            },
+        )
     }
 }

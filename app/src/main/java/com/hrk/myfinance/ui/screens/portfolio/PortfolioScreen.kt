@@ -274,7 +274,12 @@ fun PortfolioScreen(
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text("XIRR", style = MaterialTheme.typography.labelSmall, color = Color(0xFFA7F3D0))
+                                    val isSubsetFiltered = assetClassFilter != "ALL" || memberFilter != "ALL" || accountFilter != "ALL"
+                                    Text(
+                                        text = if (isSubsetFiltered) "PORTFOLIO XIRR (ALL)" else "PORTFOLIO XIRR",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFA7F3D0),
+                                    )
                                     Text(
                                         text = PortfolioCalculator.formatXirr(summary.xirr),
                                         style = MaterialTheme.typography.titleMedium,

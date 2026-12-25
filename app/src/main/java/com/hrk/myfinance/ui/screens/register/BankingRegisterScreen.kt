@@ -122,6 +122,8 @@ fun BankingRegisterScreen(
     var refreshError by remember { mutableStateOf<String?>(null) }
     var detailsModel by remember { mutableStateOf<TransactionDetailsModel?>(null) }
     var detailsEditAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var detailsLocalTxnId by remember { mutableStateOf<String?>(null) }
+    var detailsSplitCode by remember { mutableStateOf<String?>(null) }
     var entryTarget by remember { mutableStateOf<EntryTarget?>(null) }
     var guardMessage by remember { mutableStateOf<String?>(null) }
     var pdfActionFile by remember { mutableStateOf<File?>(null) }
@@ -340,6 +342,9 @@ fun BankingRegisterScreen(
                                                 }
                                             }
                                         }
+                                        val parsedAtts = container.receiptRepository.parseAttachments(src?.attachmentsJson)
+                                        detailsLocalTxnId = src?.localId
+                                        detailsSplitCode = item.splitGroupCode
                                         detailsModel = TransactionDetailsModel(
                                             serverId = src?.serverId,
                                             accountName = account?.name ?: "Account #$accountId",
@@ -362,6 +367,7 @@ fun BankingRegisterScreen(
                                             reconcileLines = recLines,
                                             syncStatus = item.syncStatus,
                                             syncError = item.syncError,
+                                            attachments = parsedAtts,
                                         )
                                     }
                                 },
@@ -389,6 +395,28 @@ fun BankingRegisterScreen(
             model = model,
             onDismiss = { detailsModel = null },
             onEdit = detailsEditAction,
+            imageLoader = container.imageLoader,
+            baseUrl = container.activeBaseUrlRef.get(),
+            onOpenLocalFile = { file, mime ->
+                context.startActivity(container.receiptRepository.openFileIntent(file, mime))
+            },
+            onAttachReceipt = detailsLocalTxnId?.let { localId ->
+                { uri ->
+                    scope.launch {
+                        container.receiptRepository.stageUri(dbName, uri).onSuccess { staged ->
+                            container.receiptRepository.enqueueReceiptForTransaction(
+                                dbName = dbName,
+                                localTransactionId = localId,
+                                accountId = accountId,
+                                splitGroupCode = detailsSplitCode,
+                                staged = staged,
+                            )
+                            com.hrk.myfinance.sync.SyncScheduler.enqueueSync(context)
+                            detailsModel = null
+                        }
+                    }
+                }
+            },
         )
     }
 

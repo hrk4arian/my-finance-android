@@ -178,6 +178,11 @@ fun MyFinanceNavShell(container: AppContainer) {
                     SyncScheduler.enqueueSync(context, replace = true)
                 }
             },
+            onDiscardItem = { id ->
+                scope.launch {
+                    container.syncRepository.discardItem(id)
+                }
+            },
             onDismiss = { showSyncSheet = false },
         )
     }

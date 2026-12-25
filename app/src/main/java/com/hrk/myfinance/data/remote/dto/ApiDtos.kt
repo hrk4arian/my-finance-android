@@ -91,6 +91,17 @@ data class AttachmentDto(
     val filename: String? = null,
     val path: String? = null,
     val uploadedAt: String? = null,
+    val localPath: String? = null,
+    val mimeType: String? = null,
+    val pendingUpload: Boolean = false,
+    val clientUuid: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class AttachFileResponse(
+    val status: String,
+    val file: AttachmentDto? = null,
+    @Json(name = "linked_ids") val linkedIds: List<Long>? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -172,6 +183,10 @@ data class QueuedTransactionPayload(
     val splitLines: List<QueuedSplitLinePayload> = emptyList(),
     val removedServerIds: List<Long> = emptyList(),
     val localReceiptUris: List<String> = emptyList(),
+    val localTransactionId: String? = null,
+    val localReceiptPath: String? = null,
+    val receiptOriginalName: String? = null,
+    val receiptMimeType: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

@@ -1,6 +1,7 @@
 package com.hrk.myfinance.data.remote
 
 import com.hrk.myfinance.data.remote.dto.AccountDto
+import com.hrk.myfinance.data.remote.dto.AttachFileResponse
 import com.hrk.myfinance.data.remote.dto.CategoryDto
 import com.hrk.myfinance.data.remote.dto.ConsolidatedPortfolioResponse
 import com.hrk.myfinance.data.remote.dto.CurrencyDto
@@ -98,7 +99,7 @@ interface FinanceApiService {
         @Header("X-Database-Name") dbName: String,
         @Path("transactionId") transactionId: Long,
         @Part document: MultipartBody.Part,
-    ): Response<StatusResponse>
+    ): Response<AttachFileResponse>
 
     @Multipart
     @POST("/transactions/attach-batch")
@@ -106,7 +107,7 @@ interface FinanceApiService {
         @Header("X-Database-Name") dbName: String,
         @Part("transaction_ids") transactionIds: RequestBody,
         @Part document: MultipartBody.Part,
-    ): Response<StatusResponse>
+    ): Response<AttachFileResponse>
 
     @GET("/ledgers")
     suspend fun getUnifiedLedgers(

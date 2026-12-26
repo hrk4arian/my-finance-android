@@ -57,9 +57,13 @@ import com.hrk.myfinance.data.local.entity.AccountEntity
 import com.hrk.myfinance.domain.AccountsNetWorthSummary
 import com.hrk.myfinance.domain.AccountsSummaryCalculator
 import com.hrk.myfinance.domain.MoneyMath
+import com.hrk.myfinance.domain.PayeeHistoryResolver
 import com.hrk.myfinance.ui.components.AttachmentViewerSheet
+import com.hrk.myfinance.ui.components.QuickEntrySpeedDialFab
 import com.hrk.myfinance.ui.components.ViewerAttachmentItem
 import com.hrk.myfinance.ui.components.toViewerItem
+import com.hrk.myfinance.ui.screens.entry.BankingEntrySheet
+import com.hrk.myfinance.ui.screens.entry.EntryTarget
 import com.hrk.myfinance.ui.theme.JetBrainsMono
 import com.hrk.myfinance.ui.theme.PlusJakartaSans
 import kotlinx.coroutines.launch
@@ -133,6 +137,9 @@ fun AccountsScreen(
     val scope = rememberCoroutineScope()
     val accounts by container.financeRepository.observeAccounts(dbName).collectAsState(initial = emptyList())
     val pendingDeltas by container.financeRepository.observeAccountPendingDeltas(dbName).collectAsState(initial = emptyMap())
+    val allDbTxns by container.financeRepository.observeAllTransactions(dbName).collectAsState(initial = emptyList())
+    val categories by container.financeRepository.observeCategories(dbName).collectAsState(initial = emptyList())
+    val tags by container.financeRepository.observeTags(dbName).collectAsState(initial = emptyList())
 
     var groupMode by rememberSaveable { mutableStateOf(AccountGroupMode.TYPE) }
     var privacyMasked by rememberSaveable { mutableStateOf(false) }
@@ -140,6 +147,7 @@ fun AccountsScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshError by remember { mutableStateOf<String?>(null) }
     var attachmentViewerTarget by remember { mutableStateOf<Pair<String, List<ViewerAttachmentItem>>?>(null) }
+    var entryTarget by remember { mutableStateOf<EntryTarget?>(null) }
 
     LaunchedEffect(dbName, isOnline) {
         if (isOnline && accounts.isEmpty()) {
@@ -189,21 +197,22 @@ fun AccountsScreen(
         }
     }
 
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = {
-            scope.launch {
-                isRefreshing = true
-                refreshError = null
-                val res = container.financeRepository.refreshAccountsAndLookups(dbName)
-                refreshError = res.exceptionOrNull()?.message
-                isRefreshing = false
-            }
-        },
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.screenBg),
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                scope.launch {
+                    isRefreshing = true
+                    refreshError = null
+                    val res = container.financeRepository.refreshAccountsAndLookups(dbName)
+                    refreshError = res.exceptionOrNull()?.message
+                    isRefreshing = false
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.screenBg),
+        ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Filter Row & Privacy Toggle
             Row(
@@ -364,6 +373,38 @@ fun AccountsScreen(
                 }
             }
         }
+        }
+
+        val defaultEntryAccount = remember(visibleAccounts, accounts) {
+            visibleAccounts.firstOrNull { PayeeHistoryResolver.isBankingAccount(it) }
+                ?: accounts.firstOrNull { PayeeHistoryResolver.isBankingAccount(it) }
+                ?: visibleAccounts.firstOrNull()
+                ?: accounts.firstOrNull()
+        }
+        if (defaultEntryAccount != null) {
+            QuickEntrySpeedDialFab(
+                onSelectMode = { mode ->
+                    entryTarget = EntryTarget.NewSingle(defaultEntryAccount, mode)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            )
+        }
+    }
+
+    entryTarget?.let { target ->
+        BankingEntrySheet(
+            container = container,
+            dbName = dbName,
+            target = target,
+            accounts = accounts,
+            activeTransactions = allDbTxns,
+            allDbTransactions = allDbTxns,
+            categories = categories,
+            tags = tags,
+            onDismiss = { entryTarget = null },
+        )
     }
 
     attachmentViewerTarget?.let { (title, items) ->

@@ -23,15 +23,27 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 
+data class AttachmentDownloadFailure(
+    val filename: String,
+    val cacheKey: String,
+    val sourceLabel: String,
+    val remotePath: String,
+    val requestUrl: String,
+    val reason: String,
+)
+
 data class OfflineFetchSummary(
     val accountsCount: Int,
     val transactionsCount: Int,
     val holdingsCount: Int,
     val attachmentsCount: Int,
     val downloadedFilesCount: Int = 0,
+    val unchangedFilesCount: Int = 0,
     val failedFilesCount: Int = 0,
+    val failedAttachments: List<AttachmentDownloadFailure> = emptyList(),
 ) {
     val totalRecords: Int get() = accountsCount + transactionsCount + holdingsCount + attachmentsCount
+    val readyFilesCount: Int get() = downloadedFilesCount + unchangedFilesCount
 }
 
 class FinanceRepository(
@@ -267,6 +279,26 @@ class FinanceRepository(
             amount = MoneyMath.round2(payload.amount),
             syncStatus = SyncStatus.PENDING,
         )
+        val toInsert = mutableListOf(entity)
+        if (payload.isTransfer && payload.targetAccountId != null) {
+            toInsert.add(
+                TransactionEntity(
+                    localId = UUID.randomUUID().toString(),
+                    dbName = dbName,
+                    serverId = null,
+                    clientUuid = clientUuid,
+                    accountId = payload.targetAccountId,
+                    date = payload.date,
+                    payee = payload.payee,
+                    category = "[${payload.accountName.trim()}]",
+                    tag = payload.tag,
+                    memo = payload.memo,
+                    parentMemo = payload.parentMemo,
+                    amount = -MoneyMath.round2(payload.amount),
+                    syncStatus = SyncStatus.PENDING,
+                ),
+            )
+        }
         val queueItem = SyncQueueEntity(
             clientUuid = clientUuid,
             targetDb = dbName,
@@ -276,7 +308,7 @@ class FinanceRepository(
             status = SyncStatus.PENDING,
         )
         db.withTransaction {
-            txnDao.upsertAll(listOf(entity))
+            txnDao.upsertAll(toInsert)
             queueDao.insert(queueItem)
         }
         return clientUuid
@@ -377,6 +409,9 @@ class FinanceRepository(
                     ),
                 )
             } else {
+                if (existing.syncStatus == SyncStatus.SYNCED) {
+                    accountDao.adjustBalance(dbName, existing.accountId, -existing.amount)
+                }
                 val newClientUuid = UUID.randomUUID().toString()
                 val updatedRow = existing.copy(
                     clientUuid = newClientUuid,
@@ -676,7 +711,13 @@ class FinanceRepository(
         val accounts = accountDao.observeAccounts(dbName).first()
         var txnCount = 0
         var attCount = 0
-        val pendingDownloads = linkedMapOf<String, String>() // remotePath -> cacheFilename
+        data class PendingAttachmentItem(
+            val remotePath: String,
+            val cacheKey: String,
+            val displayName: String,
+            val sourceLabel: String,
+        )
+        val pendingDownloads = linkedMapOf<String, PendingAttachmentItem>()
 
         accounts.forEachIndexed { idx, acc ->
             onProgress("Fetching transactions (${idx + 1}/${accounts.size}): ${acc.name}…")
@@ -692,7 +733,15 @@ class FinanceRepository(
                 attCount += list.size
                 list.forEach { dto ->
                     if (dto.url.isNotBlank()) {
-                        pendingDownloads.putIfAbsent(dto.url, dto.filename)
+                        pendingDownloads.putIfAbsent(
+                            dto.url,
+                            PendingAttachmentItem(
+                                remotePath = dto.url,
+                                cacheKey = dto.filename,
+                                displayName = dto.filename,
+                                sourceLabel = "Account: ${acc.name}",
+                            ),
+                        )
                     }
                 }
             }
@@ -709,8 +758,17 @@ class FinanceRepository(
                     val key = att.filename?.takeIf { it.isNotBlank() }
                         ?: remote?.substringAfterLast('/')?.substringBefore('?')
                         ?: att.originalName
+                    val display = att.originalName?.takeIf { it.isNotBlank() } ?: key.orEmpty()
                     if (!remote.isNullOrBlank() && !key.isNullOrBlank()) {
-                        pendingDownloads.putIfAbsent(remote, key)
+                        pendingDownloads.putIfAbsent(
+                            remote,
+                            PendingAttachmentItem(
+                                remotePath = remote,
+                                cacheKey = key,
+                                displayName = display,
+                                sourceLabel = "Txn: ${row.payee.ifBlank { row.category }} (${row.date})",
+                            ),
+                        )
                     }
                 }
             }
@@ -724,26 +782,52 @@ class FinanceRepository(
         val holdingsCount = portfolioRepository.observeHoldings(dbName).first().size
 
         var downloadedFiles = 0
-        var failedFiles = 0
-        val downloadEntries = pendingDownloads.entries.toList()
-        downloadEntries.forEachIndexed { idx, (remotePath, cacheKey) ->
-            val alreadyCached = receiptRepository.getCachedAttachmentFile(dbName, cacheKey) != null
-            if (alreadyCached) {
-                downloadedFiles++
-            } else {
-                onProgress("Downloading attachments (${idx + 1}/${downloadEntries.size})…")
-                try {
-                    val res = receiptRepository.downloadAndCacheAttachment(
-                        dbName = dbName,
-                        api = api,
-                        baseUrl = baseUrl,
-                        remotePath = remotePath,
-                        filename = cacheKey,
+        var unchangedFiles = 0
+        val failedList = mutableListOf<AttachmentDownloadFailure>()
+        val downloadEntries = pendingDownloads.values.toList()
+        downloadEntries.forEachIndexed { idx, item ->
+            onProgress(
+                "Checking attachments (${idx + 1}/${downloadEntries.size}) • $downloadedFiles updated, $unchangedFiles unchanged…",
+            )
+            val encodedUrl = receiptRepository.buildEncodedAttachmentUrl(baseUrl, item.remotePath)
+            try {
+                val res = receiptRepository.downloadAndCacheAttachmentWithOutcome(
+                    dbName = dbName,
+                    api = api,
+                    baseUrl = baseUrl,
+                    remotePath = item.remotePath,
+                    filename = item.cacheKey,
+                    forceValidate = true,
+                )
+                res.onSuccess { outcome ->
+                    if (outcome.wasUpdated) downloadedFiles++ else unchangedFiles++
+                }.onFailure { err ->
+                    val reason = err.message ?: err.javaClass.simpleName
+                    android.util.Log.w("OfflineFetch", "Failed ${item.displayName} [$encodedUrl]: $reason")
+                    failedList.add(
+                        AttachmentDownloadFailure(
+                            filename = item.displayName,
+                            cacheKey = item.cacheKey,
+                            sourceLabel = item.sourceLabel,
+                            remotePath = item.remotePath,
+                            requestUrl = encodedUrl,
+                            reason = reason,
+                        ),
                     )
-                    if (res.isSuccess) downloadedFiles++ else failedFiles++
-                } catch (_: Throwable) {
-                    failedFiles++
                 }
+            } catch (t: Throwable) {
+                val reason = t.message ?: t.javaClass.simpleName
+                android.util.Log.w("OfflineFetch", "Failed ${item.displayName} [$encodedUrl]: $reason")
+                failedList.add(
+                    AttachmentDownloadFailure(
+                        filename = item.displayName,
+                        cacheKey = item.cacheKey,
+                        sourceLabel = item.sourceLabel,
+                        remotePath = item.remotePath,
+                        requestUrl = encodedUrl,
+                        reason = reason,
+                    ),
+                )
             }
         }
 
@@ -753,8 +837,38 @@ class FinanceRepository(
             holdingsCount = holdingsCount,
             attachmentsCount = attCount,
             downloadedFilesCount = downloadedFiles,
-            failedFilesCount = failedFiles,
+            unchangedFilesCount = unchangedFiles,
+            failedFilesCount = failedList.size,
+            failedAttachments = failedList,
         )
+    }
+
+    suspend fun retryFailedAttachments(
+        dbName: String,
+        receiptRepository: ReceiptRepository,
+        baseUrl: String,
+        failures: List<AttachmentDownloadFailure>,
+    ): Pair<Int, List<AttachmentDownloadFailure>> {
+        var recovered = 0
+        val remaining = mutableListOf<AttachmentDownloadFailure>()
+        failures.forEach { item ->
+            val res = try {
+                receiptRepository.downloadAndCacheAttachment(
+                    dbName = dbName,
+                    api = api,
+                    baseUrl = baseUrl,
+                    remotePath = item.remotePath,
+                    filename = item.cacheKey,
+                )
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+            res.onSuccess { recovered++ }
+                .onFailure { err ->
+                    remaining.add(item.copy(reason = err.message ?: err.javaClass.simpleName))
+                }
+        }
+        return recovered to remaining
     }
 
     private fun TransactionDto.toEntity(

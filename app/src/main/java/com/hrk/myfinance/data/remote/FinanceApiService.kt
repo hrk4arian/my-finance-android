@@ -226,5 +226,6 @@ interface FinanceApiService {
     suspend fun downloadFileByUrl(
         @Header("X-Database-Name") dbName: String,
         @Url url: String,
+        @Header("If-None-Match") ifNoneMatch: String? = null,
     ): Response<ResponseBody>
 }

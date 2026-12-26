@@ -25,6 +25,11 @@ data class StagedReceipt(
     val mimeType: String,
 )
 
+data class AttachmentDownloadOutcome(
+    val file: File,
+    val wasUpdated: Boolean,
+)
+
 class ReceiptRepository(
     private val context: Context,
     private val db: AppDatabase,
@@ -46,10 +51,49 @@ class ReceiptRepository(
     private fun attachmentFilesCacheDir(dbName: String): File =
         File(context.filesDir, "attachment_files/$dbName").apply { if (!exists()) mkdirs() }
 
+    private val etagPrefs by lazy {
+        context.getSharedPreferences("attachment_etags", Context.MODE_PRIVATE)
+    }
+
+    private fun etagKey(dbName: String, filename: String): String {
+        val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        return "$dbName::$safeName"
+    }
+
+    fun getStoredEtag(dbName: String, filename: String): String? =
+        etagPrefs.getString(etagKey(dbName, filename), null)?.takeIf { it.isNotBlank() }
+
+    fun saveStoredEtag(dbName: String, filename: String, etag: String?) {
+        val clean = etag?.trim()?.takeIf { it.isNotBlank() } ?: return
+        etagPrefs.edit().putString(etagKey(dbName, filename), clean).apply()
+    }
+
+    fun clearStoredEtag(dbName: String, filename: String) {
+        etagPrefs.edit().remove(etagKey(dbName, filename)).apply()
+    }
+
     fun getCachedAttachmentFile(dbName: String, filename: String): File? {
         val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val file = File(attachmentFilesCacheDir(dbName), safeName)
         return if (file.exists() && file.length() > 0L) file else null
+    }
+
+    fun buildEncodedAttachmentUrl(baseUrl: String, remotePath: String): String {
+        if (remotePath.startsWith("http://") || remotePath.startsWith("https://")) {
+            return remotePath
+        }
+        val cleanBase = baseUrl.trimEnd('/')
+        val qIdx = remotePath.indexOf('?')
+        val pathPart = if (qIdx >= 0) remotePath.substring(0, qIdx) else remotePath
+        val queryPart = if (qIdx >= 0) remotePath.substring(qIdx) else ""
+        val encodedPath = pathPart.trimStart('/')
+            .split('/')
+            .filter { it.isNotEmpty() }
+            .joinToString("/") { seg ->
+                val decoded = runCatching { Uri.decode(seg) }.getOrDefault(seg)
+                Uri.encode(decoded)
+            }
+        return "$cleanBase/$encodedPath$queryPart"
     }
 
     suspend fun downloadAndCacheAttachment(
@@ -58,36 +102,74 @@ class ReceiptRepository(
         baseUrl: String,
         remotePath: String,
         filename: String,
-    ): Result<File> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        forceValidate: Boolean = false,
+    ): Result<File> = downloadAndCacheAttachmentWithOutcome(
+        dbName = dbName,
+        api = api,
+        baseUrl = baseUrl,
+        remotePath = remotePath,
+        filename = filename,
+        forceValidate = forceValidate,
+    ).map { it.file }
+
+    suspend fun downloadAndCacheAttachmentWithOutcome(
+        dbName: String,
+        api: com.hrk.myfinance.data.remote.FinanceApiService,
+        baseUrl: String,
+        remotePath: String,
+        filename: String,
+        forceValidate: Boolean = false,
+    ): Result<AttachmentDownloadOutcome> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching {
             val existing = getCachedAttachmentFile(dbName, filename)
-            if (existing != null) return@runCatching existing
-            val cleanBase = baseUrl.trimEnd('/')
-            val fullUrl = if (remotePath.startsWith("http://") || remotePath.startsWith("https://")) {
-                remotePath
-            } else {
-                "$cleanBase/${remotePath.trimStart('/')}"
+            if (!forceValidate && existing != null) {
+                return@runCatching AttachmentDownloadOutcome(file = existing, wasUpdated = false)
             }
-            val res = api.downloadFileByUrl(dbName, fullUrl)
-            if (!res.isSuccessful) error("Server returned HTTP ${res.code()}")
-            val body = res.body() ?: error("Empty attachment body")
+
+            val fullUrl = buildEncodedAttachmentUrl(baseUrl, remotePath)
+            val storedEtag = if (existing != null) getStoredEtag(dbName, filename) else null
+            val res = api.downloadFileByUrl(
+                dbName = dbName,
+                url = fullUrl,
+                ifNoneMatch = storedEtag,
+            )
+
+            if (res.code() == 304 && existing != null) {
+                return@runCatching AttachmentDownloadOutcome(file = existing, wasUpdated = false)
+            }
+            if (!res.isSuccessful) {
+                error("HTTP ${res.code()} ${res.message()} ($fullUrl)")
+            }
+
+            val body = res.body() ?: error("Empty attachment body ($fullUrl)")
             val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val outFile = File(attachmentFilesCacheDir(dbName), safeName)
+            val cacheDir = attachmentFilesCacheDir(dbName)
+            val outFile = File(cacheDir, safeName)
+            val tempFile = File(cacheDir, "$safeName.tmp.${System.nanoTime()}")
             try {
                 body.byteStream().use { input ->
-                    outFile.outputStream().use { output ->
+                    tempFile.outputStream().use { output ->
                         input.copyTo(output)
                     }
                 }
-                if (outFile.length() == 0L) {
-                    outFile.delete()
-                    error("Downloaded file was empty")
+                if (!tempFile.exists() || tempFile.length() <= 0L) {
+                    tempFile.delete()
+                    error("Downloaded file was empty (0 bytes)")
                 }
+                if (outFile.exists() && !outFile.delete()) {
+                    // Overwrite in place if delete fails
+                    tempFile.copyTo(outFile, overwrite = true)
+                    tempFile.delete()
+                } else if (!tempFile.renameTo(outFile)) {
+                    tempFile.copyTo(outFile, overwrite = true)
+                    tempFile.delete()
+                }
+                saveStoredEtag(dbName, filename, res.headers()["ETag"])
             } catch (t: Throwable) {
-                outFile.delete()
+                tempFile.delete()
                 throw t
             }
-            outFile
+            AttachmentDownloadOutcome(file = outFile, wasUpdated = true)
         }
     }
 
@@ -149,11 +231,20 @@ class ReceiptRepository(
         val ext = resolveExtension(displayName, mime)
         val outFile = File(receiptsDir(dbName), "${UUID.randomUUID()}.$ext")
 
-        resolver.openInputStream(uri)?.use { input ->
-            outFile.outputStream().use { output ->
-                input.copyTo(output)
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: error("Unable to read selected file")
+            if (!outFile.exists() || outFile.length() <= 0L) {
+                outFile.delete()
+                error("Selected file is empty (0 bytes) or unreadable")
             }
-        } ?: error("Unable to read selected file")
+        } catch (t: Throwable) {
+            outFile.delete()
+            throw t
+        }
 
         StagedReceipt(file = outFile, originalName = displayName, mimeType = mime)
     }
@@ -182,6 +273,10 @@ class ReceiptRepository(
         splitGroupCode: String?,
         staged: StagedReceipt,
     ): String {
+        if (!staged.file.exists() || staged.file.length() <= 0L) {
+            staged.file.delete()
+            error("Cannot attach empty (0-byte) or missing file: ${staged.originalName}")
+        }
         val receiptUuid = UUID.randomUUID().toString()
         val newAtt = AttachmentDto(
             originalName = staged.originalName,

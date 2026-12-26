@@ -84,6 +84,7 @@ import com.hrk.myfinance.domain.MoneyMath
 import com.hrk.myfinance.domain.PortfolioCalculator
 import com.hrk.myfinance.domain.SplitMath
 import com.hrk.myfinance.ui.components.AttachmentViewerSheet
+import com.hrk.myfinance.ui.components.QuickEntrySpeedDialFab
 import com.hrk.myfinance.ui.components.TransactionDetailsModel
 import com.hrk.myfinance.ui.components.TransactionDetailsSheet
 import com.hrk.myfinance.ui.components.ViewerAttachmentItem
@@ -527,16 +528,11 @@ fun BankingRegisterScreen(
         },
         floatingActionButton = {
             if (account != null) {
-                FloatingActionButton(
-                    onClick = {
-                        entryTarget = EntryTarget.NewSingle(account)
+                QuickEntrySpeedDialFab(
+                    onSelectMode = { mode ->
+                        entryTarget = EntryTarget.NewSingle(account, mode)
                     },
-                    shape = CircleShape,
-                    containerColor = Color(0xFF059669),
-                    contentColor = Color.White,
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "New Transaction")
-                }
+                )
             }
         },
     ) { innerPadding ->

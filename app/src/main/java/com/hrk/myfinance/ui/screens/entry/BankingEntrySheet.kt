@@ -92,8 +92,13 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
+enum class QuickEntryMode { PAYMENT, DEPOSIT, TRANSFER, SPLIT }
+
 sealed class EntryTarget {
-    data class NewSingle(val account: AccountEntity) : EntryTarget()
+    data class NewSingle(
+        val account: AccountEntity,
+        val initialMode: QuickEntryMode? = null,
+    ) : EntryTarget()
     data class EditSingle(val account: AccountEntity, val txn: TransactionEntity) : EntryTarget()
     data class EditSplit(
         val account: AccountEntity,
@@ -128,11 +133,14 @@ fun BankingEntrySheet(
         is EntryTarget.EditSplit -> target.account
     }
     val isNew = target is EntryTarget.NewSingle
+    val lockedMode = (target as? EntryTarget.NewSingle)?.initialMode
     val isInvestmentAccount = remember(initialAccount) {
         val t = initialAccount.type.lowercase(Locale.ROOT)
         t.contains("investment") || t.contains("mutual fund")
     }
-    var isSplitMode by remember { mutableStateOf(target is EntryTarget.EditSplit) }
+    var isSplitMode by remember {
+        mutableStateOf(target is EntryTarget.EditSplit || lockedMode == QuickEntryMode.SPLIT)
+    }
     var splitTargetAmountText by remember { mutableStateOf("") }
 
     // InvestmentView entry form state
@@ -201,6 +209,11 @@ fun BankingEntrySheet(
     var singleDirection by remember {
         mutableStateOf(
             when (target) {
+                is EntryTarget.NewSingle -> when (target.initialMode) {
+                    QuickEntryMode.DEPOSIT -> SingleDirection.DEPOSIT
+                    QuickEntryMode.TRANSFER -> SingleDirection.TRANSFER
+                    else -> SingleDirection.PAYMENT
+                }
                 is EntryTarget.EditSingle -> when {
                     initialTransferTargetId != null -> SingleDirection.TRANSFER
                     target.txn.amount > 0.0 -> SingleDirection.DEPOSIT
@@ -294,6 +307,10 @@ fun BankingEntrySheet(
                 Text(
                     text = when {
                         isInvestmentAccount && isNew -> "New Investment • ${initialAccount.name}"
+                        lockedMode == QuickEntryMode.PAYMENT -> "New Payment • ${initialAccount.name}"
+                        lockedMode == QuickEntryMode.DEPOSIT -> "New Deposit • ${initialAccount.name}"
+                        lockedMode == QuickEntryMode.TRANSFER -> "New Transfer • ${initialAccount.name}"
+                        lockedMode == QuickEntryMode.SPLIT -> "New Split • ${initialAccount.name}"
                         isSplitMode && target is EntryTarget.EditSplit -> "Edit Split [${target.splitGroupCode}]"
                         isSplitMode -> "New Split Group"
                         target is EntryTarget.EditSingle -> "Edit Transaction"
@@ -302,7 +319,7 @@ fun BankingEntrySheet(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
-                if (isNew && !isInvestmentAccount) {
+                if (isNew && !isInvestmentAccount && lockedMode == null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(
                             selected = !isSplitMode,
@@ -500,22 +517,24 @@ fun BankingEntrySheet(
             }
 
             if (!isSplitMode) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = singleDirection == SingleDirection.PAYMENT,
-                        onClick = { singleDirection = SingleDirection.PAYMENT },
-                        label = { Text("Payment") },
-                    )
-                    FilterChip(
-                        selected = singleDirection == SingleDirection.DEPOSIT,
-                        onClick = { singleDirection = SingleDirection.DEPOSIT },
-                        label = { Text("Deposit") },
-                    )
-                    FilterChip(
-                        selected = singleDirection == SingleDirection.TRANSFER,
-                        onClick = { singleDirection = SingleDirection.TRANSFER },
-                        label = { Text("Transfer") },
-                    )
+                if (lockedMode == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = singleDirection == SingleDirection.PAYMENT,
+                            onClick = { singleDirection = SingleDirection.PAYMENT },
+                            label = { Text("Payment") },
+                        )
+                        FilterChip(
+                            selected = singleDirection == SingleDirection.DEPOSIT,
+                            onClick = { singleDirection = SingleDirection.DEPOSIT },
+                            label = { Text("Deposit") },
+                        )
+                        FilterChip(
+                            selected = singleDirection == SingleDirection.TRANSFER,
+                            onClick = { singleDirection = SingleDirection.TRANSFER },
+                            label = { Text("Transfer") },
+                        )
+                    }
                 }
 
                 if (singleDirection == SingleDirection.TRANSFER) {
@@ -1018,6 +1037,13 @@ fun BankingEntrySheet(
                     onClick = {
                         scope.launch {
                             errorMsg = null
+                            val invalidReceipt = stagedReceipts.firstOrNull { !it.file.exists() || it.file.length() <= 0L }
+                            if (invalidReceipt != null) {
+                                invalidReceipt.file.delete()
+                                stagedReceipts.remove(invalidReceipt)
+                                errorMsg = "Attachment ${invalidReceipt.originalName} is empty (0 bytes) or unreadable."
+                                return@launch
+                            }
                             if (isInvestmentAccount && isNew) {
                                 val isCashAction = invAction == "Deposit" || invAction == "Withdraw"
                                 val disableQtyPrice = isCashAction || invAction == "Dividend" || invAction == "Interest"

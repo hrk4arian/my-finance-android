@@ -32,6 +32,7 @@ class SyncRepository(
     private val api: FinanceApiService,
     private val moshi: Moshi,
     private val portfolioRepository: PortfolioRepository? = null,
+    private val receiptRepository: ReceiptRepository? = null,
 ) {
     private val queueDao = db.syncQueueDao()
     private val txnDao = db.transactionDao()
@@ -77,6 +78,7 @@ class SyncRepository(
         if (pending.isEmpty()) return SyncBatchOutcome.AllDone
 
         var shouldRetry = false
+        val syncedDbs = linkedSetOf<String>()
         for (item in pending) {
             queueDao.updateStatus(item.id, SyncStatus.SYNCING, item.retryCount, null, null)
             txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.SYNCING, null)
@@ -85,6 +87,7 @@ class SyncRepository(
             when (result) {
                 ItemResult.Success -> {
                     queueDao.deleteById(item.id)
+                    syncedDbs.add(item.targetDb)
                 }
                 is ItemResult.AuthRequired -> {
                     queueDao.updateStatus(
@@ -139,6 +142,35 @@ class SyncRepository(
                     shouldRetry = true
                     // Preserve strict FIFO ordering: stop processing later items until this head item succeeds.
                     break
+                }
+            }
+        }
+
+        syncedDbs.forEach { dbName ->
+            runCatching {
+                val accRes = api.getAccounts(dbName)
+                if (accRes.isSuccessful) {
+                    val freshAccounts = accRes.body().orEmpty().map { dto ->
+                        com.hrk.myfinance.data.local.entity.AccountEntity(
+                            dbName = dbName,
+                            id = dto.id,
+                            name = dto.name,
+                            type = dto.type,
+                            balance = dto.balance,
+                            currencyId = dto.currencyId,
+                            currencyCode = dto.currencyCode ?: "INR",
+                            currencySymbol = dto.currencySymbol ?: "₹",
+                            exchangeRate = dto.exchangeRate ?: 1.0,
+                            description = dto.description.orEmpty(),
+                            member = dto.member.orEmpty(),
+                            openingBalance = dto.openingBalance ?: 0.0,
+                            openingDate = dto.openingDate,
+                            hideInSidebar = dto.hideInSidebar == true,
+                            excludeFromNetWorth = dto.excludeFromNetWorth == true,
+                            isClosed = dto.isClosed == true,
+                        )
+                    }
+                    db.accountDao().replaceForDb(dbName, freshAccounts)
                 }
             }
         }
@@ -261,9 +293,14 @@ class SyncRepository(
 
         db.withTransaction {
             val localRows = txnDao.getByClientUuid(item.clientUuid)
+            localRows.forEach { row ->
+                if (row.syncStatus != SyncStatus.SYNCED) {
+                    db.accountDao().adjustBalance(item.targetDb, row.accountId, row.amount)
+                }
+            }
             val updated = localRows.map {
                 it.copy(
-                    serverId = createdId ?: it.serverId,
+                    serverId = if (it.accountId == payload.accountId) (createdId ?: it.serverId) else it.serverId,
                     syncStatus = SyncStatus.SYNCED,
                     syncError = null,
                     localUpdatedAt = System.currentTimeMillis(),
@@ -426,8 +463,9 @@ class SyncRepository(
         val localPath = payload.localReceiptPath
             ?: return ItemResult.PermanentFailure("Missing localReceiptPath")
         val file = File(localPath)
-        if (!file.exists()) {
-            return ItemResult.PermanentFailure("Staged receipt file missing: ${file.name}")
+        if (!file.exists() || file.length() <= 0L) {
+            if (file.exists()) file.delete()
+            return ItemResult.PermanentFailure("Staged receipt file missing or empty (0 bytes): ${file.name}")
         }
 
         val targetRows = if (!item.splitGroupCode.isNullOrBlank()) {
@@ -467,6 +505,10 @@ class SyncRepository(
         }
 
         val serverFile = res.body()?.file
+        serverFile?.filename?.takeIf { it.isNotBlank() }?.let { srvName ->
+            receiptRepository?.clearStoredEtag(item.targetDb, srvName)
+        }
+        receiptRepository?.clearStoredEtag(item.targetDb, file.name)
         db.withTransaction {
             val freshRows = if (!item.splitGroupCode.isNullOrBlank()) {
                 txnDao.getSplitGroupRows(item.targetDb, item.accountId, item.splitGroupCode)

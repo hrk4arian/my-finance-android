@@ -35,6 +35,9 @@ interface AccountDao {
     @Query("DELETE FROM accounts WHERE dbName = :dbName")
     suspend fun deleteByDb(dbName: String)
 
+    @Query("UPDATE accounts SET balance = balance + :delta WHERE dbName = :dbName AND id = :accountId")
+    suspend fun adjustBalance(dbName: String, accountId: Long, delta: Double)
+
     @Transaction
     suspend fun replaceForDb(dbName: String, accounts: List<AccountEntity>) {
         deleteByDb(dbName)

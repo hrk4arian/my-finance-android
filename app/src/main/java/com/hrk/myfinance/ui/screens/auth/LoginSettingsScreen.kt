@@ -2,31 +2,39 @@ package com.hrk.myfinance.ui.screens.auth
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,13 +44,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.hrk.myfinance.AppContainer
 import com.hrk.myfinance.data.preferences.AppSettings
+import com.hrk.myfinance.data.repository.OfflineFetchSummary
+import com.hrk.myfinance.ui.theme.JetBrainsMono
 import com.hrk.myfinance.ui.theme.PlusJakartaSans
 import kotlinx.coroutines.launch
 
@@ -62,6 +75,8 @@ fun LoginSettingsScreen(
     var busy by remember { mutableStateOf(false) }
     var isFetchingAll by remember { mutableStateOf(false) }
     var fetchProgress by remember { mutableStateOf<String?>(null) }
+    var lastFetchSummary by remember { mutableStateOf<OfflineFetchSummary?>(null) }
+    var showFailedDialog by remember { mutableStateOf(false) }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val screenBg = if (isDark) Color(0xFF0A0F0D) else Color(0xFFEDF2F0)
@@ -128,8 +143,12 @@ fun LoginSettingsScreen(
                                 onProgress = { msg -> fetchProgress = msg },
                             )
                             res.onSuccess { summary ->
-                                val failNote = if (summary.failedFilesCount > 0) " (${summary.failedFilesCount} failed)" else ""
-                                fetchProgress = "Synced ${summary.totalRecords} records • ${summary.downloadedFilesCount} files cached$failNote"
+                                lastFetchSummary = summary
+                                fetchProgress = if (summary.failedFilesCount == 0) {
+                                    "Synced ${summary.totalRecords} records • ${summary.readyFilesCount} files ready (${summary.downloadedFilesCount} downloaded, ${summary.unchangedFilesCount} unchanged)"
+                                } else {
+                                    "Synced ${summary.totalRecords} records • ${summary.readyFilesCount} ready (${summary.downloadedFilesCount} downloaded, ${summary.unchangedFilesCount} unchanged)"
+                                }
                             }.onFailure { err ->
                                 fetchProgress = "Offline fetch failed: ${err.message ?: "Server unreachable"}"
                             }
@@ -162,12 +181,38 @@ fun LoginSettingsScreen(
                     }
                 }
                 if (!fetchProgress.isNullOrBlank()) {
-                    Text(
-                        text = fetchProgress.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (fetchProgress!!.startsWith("Offline fetch failed")) MaterialTheme.colorScheme.error else Color(0xFF047857),
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = fetchProgress.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (fetchProgress!!.startsWith("Offline fetch failed")) MaterialTheme.colorScheme.error else Color(0xFF047857),
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        val failCount = lastFetchSummary?.failedAttachments?.size ?: 0
+                        if (failCount > 0 && !isFetchingAll) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFFFEE2E2),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { showFailedDialog = true },
+                            ) {
+                                Text(
+                                    text = "($failCount failed)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    textDecoration = TextDecoration.Underline,
+                                    color = Color(0xFFB91C1C),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -338,5 +383,110 @@ fun LoginSettingsScreen(
                 color = MaterialTheme.colorScheme.primary,
             )
         }
+    }
+
+    if (showFailedDialog) {
+        val failures = lastFetchSummary?.failedAttachments.orEmpty()
+        AlertDialog(
+            onDismissRequest = { if (!isFetchingAll) showFailedDialog = false },
+            title = {
+                Text(
+                    text = "Failed Attachments (${failures.size})",
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                if (failures.isEmpty()) {
+                    Text("No failed attachments remaining.")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(failures) { fail ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = fail.filename,
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                )
+                                Text(
+                                    text = fail.sourceLabel,
+                                    fontFamily = PlusJakartaSans,
+                                    fontSize = 11.sp,
+                                    color = secondaryText,
+                                )
+                                Text(
+                                    text = fail.requestUrl,
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 10.sp,
+                                    color = secondaryText,
+                                )
+                                Text(
+                                    text = fail.reason,
+                                    fontFamily = PlusJakartaSans,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFFB91C1C),
+                                )
+                                HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (failures.isNotEmpty()) {
+                    Button(
+                        enabled = !isFetchingAll,
+                        onClick = {
+                            scope.launch {
+                                isFetchingAll = true
+                                val (recovered, remaining) = container.financeRepository.retryFailedAttachments(
+                                    dbName = activeDb,
+                                    receiptRepository = container.receiptRepository,
+                                    baseUrl = container.activeBaseUrlRef.get(),
+                                    failures = failures,
+                                )
+                                val prev = lastFetchSummary
+                                if (prev != null) {
+                                    val updatedSummary = prev.copy(
+                                        downloadedFilesCount = prev.downloadedFilesCount + recovered,
+                                        failedFilesCount = remaining.size,
+                                        failedAttachments = remaining,
+                                    )
+                                    lastFetchSummary = updatedSummary
+                                    fetchProgress = if (updatedSummary.failedFilesCount == 0) {
+                                        "Synced ${updatedSummary.totalRecords} records • ${updatedSummary.readyFilesCount} files ready (${updatedSummary.downloadedFilesCount} downloaded, ${updatedSummary.unchangedFilesCount} unchanged)"
+                                    } else {
+                                        "Synced ${updatedSummary.totalRecords} records • ${updatedSummary.readyFilesCount} ready (${updatedSummary.downloadedFilesCount} downloaded, ${updatedSummary.unchangedFilesCount} unchanged)"
+                                    }
+                                }
+                                isFetchingAll = false
+                                if (remaining.isEmpty()) showFailedDialog = false
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = emeraldPrimary,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text(if (isFetchingAll) "Retrying…" else "Retry Failed (${failures.size})")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isFetchingAll,
+                    onClick = { showFailedDialog = false },
+                ) {
+                    Text("Close")
+                }
+            },
+        )
     }
 }

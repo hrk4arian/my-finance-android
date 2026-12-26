@@ -46,8 +46,8 @@ class AppContainer(application: Application) {
     val pdfCacheRepository = PdfCacheRepository(application, database, apiService)
     val portfolioRepository = PortfolioRepository(database, apiService, settingsDataStore, application, moshi)
     val bhavcopyRepository = BhavcopyRepository(application, database, apiService, moshi, portfolioRepository)
-    val syncRepository = SyncRepository(database, apiService, moshi, portfolioRepository)
     val receiptRepository = ReceiptRepository(application, database, moshi)
+    val syncRepository = SyncRepository(database, apiService, moshi, portfolioRepository, receiptRepository)
     val imageLoader: ImageLoader = ImageLoader.Builder(application)
         .okHttpClient { NetworkModule.createOkHttpClient(activeBaseUrlRef, activeDbRef, deviceKeyRef) }
         .build()

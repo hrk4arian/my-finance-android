@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -60,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -74,8 +77,11 @@ import com.hrk.myfinance.domain.LedgerEntryType
 import com.hrk.myfinance.domain.LedgerProjection
 import com.hrk.myfinance.domain.LedgerViewMode
 import com.hrk.myfinance.domain.SplitMath
+import com.hrk.myfinance.ui.components.AttachmentViewerSheet
 import com.hrk.myfinance.ui.components.TransactionDetailsModel
 import com.hrk.myfinance.ui.components.TransactionDetailsSheet
+import com.hrk.myfinance.ui.components.ViewerAttachmentItem
+import com.hrk.myfinance.ui.components.toViewerItem
 import com.hrk.myfinance.ui.screens.accounts.formatCurrency
 import com.hrk.myfinance.ui.screens.entry.BankingEntrySheet
 import com.hrk.myfinance.ui.screens.entry.EntryTarget
@@ -146,6 +152,9 @@ fun LedgerReportScreen(
     dbName: String,
     isOnline: Boolean,
     modifier: Modifier = Modifier,
+    initialLedgerName: String? = null,
+    initialSearchQuery: String? = null,
+    onConsumedInitialTarget: () -> Unit = {},
 ) {
     val palette = rememberLedgerPalette()
     val context = LocalContext.current
@@ -162,6 +171,7 @@ fun LedgerReportScreen(
     var endDate by remember { mutableStateOf(todayIsoDate()) }
     var memberFilter by remember { mutableStateOf("All") }
     var searchQuery by remember { mutableStateOf("") }
+    var searchVisible by remember { mutableStateOf(false) }
     var viewMode by remember { mutableStateOf(LedgerViewMode.NET_EXPENSE) }
 
     var showLedgerPicker by remember { mutableStateOf(false) }
@@ -179,6 +189,7 @@ fun LedgerReportScreen(
     var entryTarget by remember { mutableStateOf<EntryTarget?>(null) }
     var guardMessage by remember { mutableStateOf<String?>(null) }
     var pdfActionFile by remember { mutableStateOf<File?>(null) }
+    var attachmentViewerTarget by remember { mutableStateOf<Pair<String, List<ViewerAttachmentItem>>?>(null) }
 
     LaunchedEffect(dbName, isOnline) {
         if (isOnline && ledgers.isEmpty()) {
@@ -189,6 +200,22 @@ fun LedgerReportScreen(
     LaunchedEffect(ledgers) {
         if (selectedLedger.isBlank() && ledgers.isNotEmpty()) {
             selectedLedger = ledgers.first().ledgerName
+        }
+    }
+
+    LaunchedEffect(initialLedgerName, initialSearchQuery, ledgers) {
+        val target = initialLedgerName?.trim().orEmpty()
+        if (target.isNotBlank() && ledgers.isNotEmpty()) {
+            val matched = ledgers.firstOrNull { it.ledgerName.equals(target, ignoreCase = true) }
+                ?: ledgers.firstOrNull { it.ledgerName.contains(target, ignoreCase = true) }
+            if (matched != null) {
+                selectedLedger = matched.ledgerName
+                memberFilter = "All"
+                viewMode = LedgerViewMode.NET_EXPENSE
+            }
+            searchQuery = initialSearchQuery.orEmpty()
+            if (searchQuery.isNotBlank()) searchVisible = true
+            onConsumedInitialTarget()
         }
     }
 
@@ -395,160 +422,135 @@ fun LedgerReportScreen(
                 }
             }
 
-            // 2. Streamlined Filter Section (Search bar + Date Range & Tag Dropdown)
-            Column(
+            // 2. Single-Line Filter Row: Date Range • Tag Dropdown • Search Icon
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = "Filter particulars, category, memo...",
-                            fontFamily = PlusJakartaSans,
-                            fontSize = 13.sp,
-                            color = palette.textSecondary,
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = palette.textSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear search",
-                                    tint = palette.textSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = palette.cardBg,
-                        unfocusedContainerColor = palette.cardBg,
-                        focusedBorderColor = palette.textPrimary,
-                        unfocusedBorderColor = palette.border,
-                        focusedTextColor = palette.textPrimary,
-                        unfocusedTextColor = palette.textPrimary,
-                        cursorColor = palette.textPrimary,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.cardBg,
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showDateRangeDialog = true },
                 ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarToday,
+                            contentDescription = "Date range",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = formatDateRangeLabel(startDate, endDate),
+                            fontFamily = PlusJakartaSans,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Box {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = palette.cardBg,
                         border = BorderStroke(1.dp, palette.border),
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { showDateRangeDialog = true },
+                            .clickable { showTagMenu = true },
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CalendarToday,
-                                contentDescription = "Date range",
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(13.dp),
-                            )
                             Text(
-                                text = formatDateRangeLabel(startDate, endDate),
+                                text = "Tag: $memberFilter",
                                 fontFamily = PlusJakartaSans,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = palette.textPrimary,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Select tag",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(16.dp),
                             )
                         }
                     }
 
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = palette.cardBg,
-                            border = BorderStroke(1.dp, palette.border),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { showTagMenu = true },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = "Tag: $memberFilter",
-                                    fontFamily = PlusJakartaSans,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "Select tag",
-                                    tint = palette.textSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = showTagMenu,
-                            onDismissRequest = { showTagMenu = false },
-                        ) {
-                            memberTags.forEach { tag ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = tag,
-                                                fontFamily = PlusJakartaSans,
-                                                fontWeight = if (memberFilter == tag) FontWeight.SemiBold else FontWeight.Normal,
+                    DropdownMenu(
+                        expanded = showTagMenu,
+                        onDismissRequest = { showTagMenu = false },
+                    ) {
+                        memberTags.forEach { tag ->
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = tag,
+                                            fontFamily = PlusJakartaSans,
+                                            fontWeight = if (memberFilter == tag) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                        if (memberFilter == tag) {
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = palette.emerald,
+                                                modifier = Modifier.size(16.dp),
                                             )
-                                            if (memberFilter == tag) {
-                                                Spacer(modifier = Modifier.width(10.dp))
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = null,
-                                                    tint = palette.emerald,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
                                         }
-                                    },
-                                    onClick = {
-                                        memberFilter = tag
-                                        showTagMenu = false
-                                    },
-                                )
-                            }
+                                    }
+                                },
+                                onClick = {
+                                    memberFilter = tag
+                                    showTagMenu = false
+                                },
+                            )
                         }
+                    }
+                }
+
+                val searchActive = searchVisible || searchQuery.isNotBlank()
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (searchActive) palette.emerald else palette.cardBg,
+                    border = BorderStroke(1.dp, if (searchActive) palette.emerald else palette.border),
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            searchVisible = !searchVisible
+                            if (!searchVisible) searchQuery = ""
+                        },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search ledger",
+                            tint = if (searchActive) Color.White else palette.textPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
                 }
             }
@@ -615,17 +617,37 @@ fun LedgerReportScreen(
                 )
             }
 
-            // 4. Minimalistic Transaction Rows
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            // 4. Minimalistic Transaction Rows + Floating Search Pill Overlay
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
             ) {
-                items(displayProjection.lines, key = { it.key }) { row ->
-                    val splitExpanded = row.splitId != null && (expandedSplits[row.splitId] == true)
-                    val siblings = remember(row.splitId, allDbTxns) {
-                        if (row.splitId == null) emptyList()
-                        else allDbTxns.filter { SplitMath.extractSplitInfo(it.memo)?.splitId == row.splitId }
-                    }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (searchVisible) 56.dp else 4.dp,
+                        bottom = 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(displayProjection.lines, key = { it.key }) { row ->
+                        val splitExpanded = row.splitId != null && (expandedSplits[row.splitId] == true)
+                        val siblings = remember(row.splitId, allDbTxns) {
+                            if (row.splitId == null) emptyList()
+                            else allDbTxns.filter { SplitMath.extractSplitInfo(it.memo)?.splitId == row.splitId }
+                        }
+                        val matchedTxn = txnByServerId[row.txId]
+                        val rowAtts = remember(matchedTxn?.attachmentsJson, siblings) {
+                            if (row.splitId != null && siblings.isNotEmpty()) {
+                                siblings.flatMap { container.receiptRepository.parseAttachments(it.attachmentsJson) }
+                                    .distinctBy { it.clientUuid ?: it.filename ?: it.originalName }
+                            } else {
+                                container.receiptRepository.parseAttachments(matchedTxn?.attachmentsJson)
+                            }
+                        }
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -707,6 +729,38 @@ fun LedgerReportScreen(
                                                 tint = palette.emerald,
                                                 modifier = Modifier.size(13.dp),
                                             )
+                                        }
+                                        if (rowAtts.isNotEmpty()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = Color(0xFFD1FAE5),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable {
+                                                        attachmentViewerTarget = row.particulars to
+                                                            rowAtts.map { it.toViewerItem(container, dbName) }
+                                                    },
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.AttachFile,
+                                                        contentDescription = "${rowAtts.size} attachments",
+                                                        tint = Color(0xFF065F46),
+                                                        modifier = Modifier.size(11.dp),
+                                                    )
+                                                    Text(
+                                                        text = rowAtts.size.toString(),
+                                                        fontFamily = JetBrainsMono,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFF065F46),
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                     Text(
@@ -829,8 +883,86 @@ fun LedgerReportScreen(
                         }
                     }
                 }
+                }
+
+                if (searchVisible) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = palette.cardBg,
+                        border = BorderStroke(1.dp, palette.border),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Filter particulars, category, memo...",
+                                        fontFamily = PlusJakartaSans,
+                                        fontSize = 12.5.sp,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = PlusJakartaSans,
+                                        fontSize = 12.5.sp,
+                                        color = palette.textPrimary,
+                                    ),
+                                    cursorBrush = SolidColor(palette.emerald),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close search",
+                                tint = palette.textSecondary,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable {
+                                        searchQuery = ""
+                                        searchVisible = false
+                                    },
+                            )
+                        }
+                    }
+                }
             }
         }
+    }
+
+    attachmentViewerTarget?.let { (title, items) ->
+        AttachmentViewerSheet(
+            title = "Attachments • $title",
+            items = items,
+            dbName = dbName,
+            isOnline = isOnline,
+            container = container,
+            imageLoader = container.imageLoader,
+            onOpenLocalFile = { file, mime ->
+                container.receiptRepository.openFileSafely(file, mime)
+            },
+            onDismiss = { attachmentViewerTarget = null },
+        )
     }
 
     if (showDateRangeDialog) {
@@ -911,7 +1043,7 @@ fun LedgerReportScreen(
             imageLoader = container.imageLoader,
             baseUrl = container.activeBaseUrlRef.get(),
             onOpenLocalFile = { file, mime ->
-                context.startActivity(container.receiptRepository.openFileIntent(file, mime))
+                container.receiptRepository.openFileSafely(file, mime)
             },
         )
     }

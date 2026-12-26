@@ -6,11 +6,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +57,9 @@ import com.hrk.myfinance.data.local.entity.AccountEntity
 import com.hrk.myfinance.domain.AccountsNetWorthSummary
 import com.hrk.myfinance.domain.AccountsSummaryCalculator
 import com.hrk.myfinance.domain.MoneyMath
+import com.hrk.myfinance.ui.components.AttachmentViewerSheet
+import com.hrk.myfinance.ui.components.ViewerAttachmentItem
+import com.hrk.myfinance.ui.components.toViewerItem
 import com.hrk.myfinance.ui.theme.JetBrainsMono
 import com.hrk.myfinance.ui.theme.PlusJakartaSans
 import kotlinx.coroutines.launch
@@ -124,6 +129,7 @@ fun AccountsScreen(
     modifier: Modifier = Modifier,
 ) {
     val palette = rememberAccountsPalette()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val accounts by container.financeRepository.observeAccounts(dbName).collectAsState(initial = emptyList())
     val pendingDeltas by container.financeRepository.observeAccountPendingDeltas(dbName).collectAsState(initial = emptyMap())
@@ -133,6 +139,7 @@ fun AccountsScreen(
     var showHidden by rememberSaveable { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshError by remember { mutableStateOf<String?>(null) }
+    var attachmentViewerTarget by remember { mutableStateOf<Pair<String, List<ViewerAttachmentItem>>?>(null) }
 
     LaunchedEffect(dbName, isOnline) {
         if (isOnline && accounts.isEmpty()) {
@@ -335,13 +342,21 @@ fun AccountsScreen(
                         items(items, key = { "${it.dbName}:${it.id}" }) { acc ->
                             val deltaInfo = pendingDeltas[acc.id]
                             val effectiveBal = MoneyMath.addAmounts(acc.balance, deltaInfo?.netDelta ?: 0.0)
+                            val accAttCount = remember(dbName, acc.id, isRefreshing) {
+                                container.receiptRepository.getCachedAccountAttachments(dbName, acc.id).size
+                            }
                             AccountRowCard(
                                 account = acc,
                                 effectiveBalance = effectiveBal,
                                 pendingCount = deltaInfo?.pendingCount ?: 0,
                                 pendingDelta = deltaInfo?.netDelta ?: 0.0,
+                                attachmentCount = accAttCount,
                                 privacyMasked = privacyMasked,
                                 palette = palette,
+                                onAttachmentsClick = {
+                                    val cached = container.receiptRepository.getCachedAccountAttachments(dbName, acc.id)
+                                    attachmentViewerTarget = acc.name to cached.map { it.toViewerItem(container, dbName) }
+                                },
                                 onClick = { onOpenAccount(acc.id) },
                             )
                         }
@@ -349,6 +364,21 @@ fun AccountsScreen(
                 }
             }
         }
+    }
+
+    attachmentViewerTarget?.let { (title, items) ->
+        AttachmentViewerSheet(
+            title = "Attachments • $title",
+            items = items,
+            dbName = dbName,
+            isOnline = isOnline,
+            container = container,
+            imageLoader = container.imageLoader,
+            onOpenLocalFile = { file, mime ->
+                context.startActivity(container.receiptRepository.openFileIntent(file, mime))
+            },
+            onDismiss = { attachmentViewerTarget = null },
+        )
     }
 }
 
@@ -378,7 +408,6 @@ private fun SegmentedModePill(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TotalNetWorthHeroCard(
     summary: AccountsNetWorthSummary,
@@ -399,11 +428,11 @@ private fun TotalNetWorthHeroCard(
                         colors = listOf(Color(0xFF065F46), Color(0xFF059669)),
                     ),
                 )
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -429,43 +458,96 @@ private fun TotalNetWorthHeroCard(
                 Text(
                     text = if (privacyMasked) "₹••,•••.••" else AccountsSummaryCalculator.formatInr(summary.totalNetWorth),
                     fontFamily = JetBrainsMono,
-                    fontSize = 28.sp,
+                    fontSize = 27.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.5).sp,
                     color = Color.White,
                 )
 
-                FlowRow(
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.White,
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = summary.breakdownText,
-                            fontFamily = PlusJakartaSans,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF065F46),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        NetWorthBreakdownColumn(
+                            label = "Cash:",
+                            value = if (privacyMasked) "₹••••" else AccountsSummaryCalculator.formatInr(summary.cashTotal),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(Color(0xFFE2E8F0)),
+                        )
+                        NetWorthBreakdownColumn(
+                            label = "Savings:",
+                            value = if (privacyMasked) "₹••••" else AccountsSummaryCalculator.formatInr(summary.savingsTotal),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .background(Color(0xFFE2E8F0)),
+                        )
+                        NetWorthBreakdownColumn(
+                            label = "Other:",
+                            value = if (privacyMasked) "₹••••" else AccountsSummaryCalculator.formatInr(summary.otherTotal),
+                            modifier = Modifier.weight(1f),
                         )
                     }
-
-                    Text(
-                        text = AccountsSummaryCalculator.formatRelativeFreshness(summary.latestUpdatedAt),
-                        fontFamily = PlusJakartaSans,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFFECFDF5),
-                        maxLines = 1,
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                    )
                 }
+
+                Text(
+                    text = AccountsSummaryCalculator.formatRelativeFreshness(summary.latestUpdatedAt),
+                    fontFamily = PlusJakartaSans,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFFECFDF5),
+                    maxLines = 1,
+                    modifier = Modifier.align(Alignment.End),
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun NetWorthBreakdownColumn(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            fontFamily = PlusJakartaSans,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color(0xFF334155),
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            fontFamily = JetBrainsMono,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF047857),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -475,8 +557,10 @@ private fun AccountRowCard(
     effectiveBalance: Double,
     pendingCount: Int,
     pendingDelta: Double,
+    attachmentCount: Int,
     privacyMasked: Boolean,
     palette: AccountsPalette,
+    onAttachmentsClick: () -> Unit,
     onClick: () -> Unit,
 ) {
     val isNeg = effectiveBalance < -0.005
@@ -536,15 +620,50 @@ private fun AccountRowCard(
                     .padding(end = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = account.name,
-                    fontFamily = PlusJakartaSans,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = account.name,
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (attachmentCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFFD1FAE5),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onAttachmentsClick),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AttachFile,
+                                    contentDescription = "$attachmentCount files",
+                                    tint = Color(0xFF065F46),
+                                    modifier = Modifier.size(10.dp),
+                                )
+                                Text(
+                                    text = attachmentCount.toString(),
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF065F46),
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,

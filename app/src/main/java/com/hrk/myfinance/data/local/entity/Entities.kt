@@ -23,6 +23,8 @@ object SyncOpType {
     const val UPDATE_SPLIT_GROUP = "UPDATE_SPLIT_GROUP"
     const val DELETE_SPLIT_GROUP = "DELETE_SPLIT_GROUP"
     const val UPLOAD_RECEIPT = "UPLOAD_RECEIPT"
+    const val UPLOAD_BHAVCOPY = "UPLOAD_BHAVCOPY"
+    const val CREATE_INVESTMENT = "CREATE_INVESTMENT"
 }
 
 @Entity(

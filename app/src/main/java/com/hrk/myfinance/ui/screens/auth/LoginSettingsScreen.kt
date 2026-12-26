@@ -1,16 +1,28 @@
 package com.hrk.myfinance.ui.screens.auth
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -22,12 +34,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.hrk.myfinance.AppContainer
 import com.hrk.myfinance.data.preferences.AppSettings
+import com.hrk.myfinance.ui.theme.PlusJakartaSans
 import kotlinx.coroutines.launch
 
 @Composable
@@ -44,6 +60,16 @@ fun LoginSettingsScreen(
     var deviceKey by remember(settings.deviceKey) { mutableStateOf(settings.deviceKey) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var isFetchingAll by remember { mutableStateOf(false) }
+    var fetchProgress by remember { mutableStateOf<String?>(null) }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val screenBg = if (isDark) Color(0xFF0A0F0D) else Color(0xFFEDF2F0)
+    val cardBg = if (isDark) Color(0xFF131B18) else Color(0xFFFFFFFF)
+    val borderColor = if (isDark) Color(0xFF27362F) else Color(0xFFB8C7C0)
+    val primaryText = if (isDark) Color(0xFFF8FAFC) else Color(0xFF020617)
+    val secondaryText = if (isDark) Color(0xFF94A3B8) else Color(0xFF334155)
+    val emeraldPrimary = Color(0xFF065F46)
 
     LaunchedEffect(settings.lanUrl, settings.tailscaleUrl, settings.activeServerMode, settings.activeDb) {
         lanUrl = settings.lanUrl
@@ -55,17 +81,103 @@ fun LoginSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(screenBg)
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
             text = "Server & Device Auth",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineSmall.copy(fontFamily = PlusJakartaSans),
             fontWeight = FontWeight.Bold,
+            color = primaryText,
         )
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = BorderStroke(1.dp, borderColor),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Offline Data Cache",
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = PlusJakartaSans),
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                )
+                Text(
+                    text = "Download all accounts, banking & investment transactions, split rows, portfolio holdings, indices, and attachment metadata into local storage for offline use.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = secondaryText,
+                )
+                Button(
+                    enabled = !busy && !isFetchingAll,
+                    onClick = {
+                        scope.launch {
+                            isFetchingAll = true
+                            fetchProgress = "Starting offline sync…"
+                            val res = container.financeRepository.fetchAllOfflineData(
+                                dbName = activeDb,
+                                portfolioRepository = container.portfolioRepository,
+                                receiptRepository = container.receiptRepository,
+                                baseUrl = container.activeBaseUrlRef.get(),
+                                onProgress = { msg -> fetchProgress = msg },
+                            )
+                            res.onSuccess { summary ->
+                                val failNote = if (summary.failedFilesCount > 0) " (${summary.failedFilesCount} failed)" else ""
+                                fetchProgress = "Synced ${summary.totalRecords} records • ${summary.downloadedFilesCount} files cached$failNote"
+                            }.onFailure { err ->
+                                fetchProgress = "Offline fetch failed: ${err.message ?: "Server unreachable"}"
+                            }
+                            isFetchingAll = false
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = emeraldPrimary,
+                        contentColor = Color.White,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (isFetchingAll) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Fetching Offline Data…", fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Fetch All Data (Offline)", fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (!fetchProgress.isNullOrBlank()) {
+                    Text(
+                        text = fetchProgress.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (fetchProgress!!.startsWith("Offline fetch failed")) MaterialTheme.colorScheme.error else Color(0xFF047857),
+                    )
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = BorderStroke(1.dp, borderColor),
+        ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

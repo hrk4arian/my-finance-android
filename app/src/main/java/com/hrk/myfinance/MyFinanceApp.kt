@@ -7,6 +7,7 @@ import com.hrk.myfinance.data.preferences.AppSettings
 import com.hrk.myfinance.data.preferences.SettingsDataStore
 import com.hrk.myfinance.data.remote.FinanceApiService
 import com.hrk.myfinance.data.remote.NetworkModule
+import com.hrk.myfinance.data.repository.BhavcopyRepository
 import com.hrk.myfinance.data.repository.FinanceRepository
 import com.hrk.myfinance.data.repository.PdfCacheRepository
 import com.hrk.myfinance.data.repository.PortfolioRepository
@@ -42,9 +43,10 @@ class AppContainer(application: Application) {
     )
 
     val financeRepository = FinanceRepository(database, apiService, moshi)
-    val syncRepository = SyncRepository(database, apiService, moshi)
     val pdfCacheRepository = PdfCacheRepository(application, database, apiService)
-    val portfolioRepository = PortfolioRepository(database, apiService, settingsDataStore)
+    val portfolioRepository = PortfolioRepository(database, apiService, settingsDataStore, application, moshi)
+    val bhavcopyRepository = BhavcopyRepository(application, database, apiService, moshi, portfolioRepository)
+    val syncRepository = SyncRepository(database, apiService, moshi, portfolioRepository)
     val receiptRepository = ReceiptRepository(application, database, moshi)
     val imageLoader: ImageLoader = ImageLoader.Builder(application)
         .okHttpClient { NetworkModule.createOkHttpClient(activeBaseUrlRef, activeDbRef, deviceKeyRef) }

@@ -11,6 +11,7 @@ import com.hrk.myfinance.data.local.AppDatabase
 import com.hrk.myfinance.data.local.entity.SyncOpType
 import com.hrk.myfinance.data.local.entity.SyncQueueEntity
 import com.hrk.myfinance.data.local.entity.SyncStatus
+import com.hrk.myfinance.data.remote.dto.AccountAttachmentDto
 import com.hrk.myfinance.data.remote.dto.AttachmentDto
 import com.hrk.myfinance.data.remote.dto.QueuedTransactionPayload
 import com.squareup.moshi.Moshi
@@ -35,6 +36,108 @@ class ReceiptRepository(
     private val attachmentListAdapter = moshi.adapter<List<AttachmentDto>>(
         Types.newParameterizedType(List::class.java, AttachmentDto::class.java),
     )
+    private val accountAttachmentListAdapter = moshi.adapter<List<AccountAttachmentDto>>(
+        Types.newParameterizedType(List::class.java, AccountAttachmentDto::class.java),
+    )
+
+    private fun accountAttachmentsDir(dbName: String): File =
+        File(context.filesDir, "account_attachments/$dbName").apply { if (!exists()) mkdirs() }
+
+    private fun attachmentFilesCacheDir(dbName: String): File =
+        File(context.filesDir, "attachment_files/$dbName").apply { if (!exists()) mkdirs() }
+
+    fun getCachedAttachmentFile(dbName: String, filename: String): File? {
+        val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val file = File(attachmentFilesCacheDir(dbName), safeName)
+        return if (file.exists() && file.length() > 0L) file else null
+    }
+
+    suspend fun downloadAndCacheAttachment(
+        dbName: String,
+        api: com.hrk.myfinance.data.remote.FinanceApiService,
+        baseUrl: String,
+        remotePath: String,
+        filename: String,
+    ): Result<File> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching {
+            val existing = getCachedAttachmentFile(dbName, filename)
+            if (existing != null) return@runCatching existing
+            val cleanBase = baseUrl.trimEnd('/')
+            val fullUrl = if (remotePath.startsWith("http://") || remotePath.startsWith("https://")) {
+                remotePath
+            } else {
+                "$cleanBase/${remotePath.trimStart('/')}"
+            }
+            val res = api.downloadFileByUrl(dbName, fullUrl)
+            if (!res.isSuccessful) error("Server returned HTTP ${res.code()}")
+            val body = res.body() ?: error("Empty attachment body")
+            val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val outFile = File(attachmentFilesCacheDir(dbName), safeName)
+            try {
+                body.byteStream().use { input ->
+                    outFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                if (outFile.length() == 0L) {
+                    outFile.delete()
+                    error("Downloaded file was empty")
+                }
+            } catch (t: Throwable) {
+                outFile.delete()
+                throw t
+            }
+            outFile
+        }
+    }
+
+    fun openFileSafely(file: File, mimeType: String): Result<Unit> = runCatching {
+        if (!file.exists()) error("Cached file not found on device")
+        val intent = openFileIntent(file, mimeType)
+        context.startActivity(intent)
+    }
+
+    fun inferMimeType(filename: String, fallback: String? = null): String {
+        if (!fallback.isNullOrBlank() && fallback != "application/octet-stream") return fallback
+        val ext = filename.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "pdf" -> "application/pdf"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "txt", "csv" -> "text/plain"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        }
+    }
+
+    fun getCachedAccountAttachments(dbName: String, accountId: Long): List<AccountAttachmentDto> {
+        val file = File(accountAttachmentsDir(dbName), "$accountId.json")
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            accountAttachmentListAdapter.fromJson(file.readText()).orEmpty()
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCachedAccountAttachments(dbName: String, accountId: Long, list: List<AccountAttachmentDto>) {
+        val file = File(accountAttachmentsDir(dbName), "$accountId.json")
+        file.writeText(accountAttachmentListAdapter.toJson(list))
+    }
+
+    fun getAllCachedAccountAttachmentCounts(dbName: String): Map<Long, Int> {
+        val dir = accountAttachmentsDir(dbName)
+        val result = mutableMapOf<Long, Int>()
+        dir.listFiles()?.forEach { f ->
+            if (f.extension == "json") {
+                val accId = f.nameWithoutExtension.toLongOrNull() ?: return@forEach
+                val count = runCatching {
+                    accountAttachmentListAdapter.fromJson(f.readText()).orEmpty().size
+                }.getOrDefault(0)
+                if (count > 0) result[accId] = count
+            }
+        }
+        return result
+    }
 
     private fun receiptsDir(dbName: String): File =
         File(context.filesDir, "receipts/$dbName").apply { if (!exists()) mkdirs() }

@@ -102,10 +102,21 @@ fun SyncQueueSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    val bhavcopyName = if (item.operationType == "UPLOAD_BHAVCOPY") {
+                                        Regex(""""bhavcopyFileName"\s*:\s*"([^"]+)"""")
+                                            .find(item.payloadJson)?.groupValues?.getOrNull(1)
+                                    } else {
+                                        null
+                                    }
                                     Text(
-                                        text = "${item.operationType}${item.splitGroupCode?.let { " [$it]" }.orEmpty()}",
+                                        text = buildString {
+                                            append(item.operationType)
+                                            item.splitGroupCode?.let { append(" [$it]") }
+                                            bhavcopyName?.let { append(" • $it") }
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                                     )
                                     Text(
                                         text = item.status,

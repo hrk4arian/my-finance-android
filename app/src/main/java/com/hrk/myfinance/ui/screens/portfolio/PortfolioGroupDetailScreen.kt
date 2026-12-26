@@ -1,8 +1,15 @@
 package com.hrk.myfinance.ui.screens.portfolio
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,37 +18,46 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,27 +65,44 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hrk.myfinance.data.local.entity.PortfolioHoldingEntity
+import com.hrk.myfinance.data.local.entity.TransactionEntity
 import com.hrk.myfinance.domain.DrillDownHoldingRow
 import com.hrk.myfinance.domain.GroupDetailSortOption
+import com.hrk.myfinance.domain.HoldingTransactionItem
+import com.hrk.myfinance.domain.MoneyMath
 import com.hrk.myfinance.domain.PnlDisplayMode
 import com.hrk.myfinance.domain.PortfolioCalculator
 import com.hrk.myfinance.domain.RightMetricMode
+import com.hrk.myfinance.ui.navigation.LocalNavBarCollapsed
 import com.hrk.myfinance.ui.theme.BadgeNegativeSolid
 import com.hrk.myfinance.ui.theme.BadgePositiveSolid
-import com.hrk.myfinance.ui.theme.FilterChipActiveGreen
 import com.hrk.myfinance.ui.theme.JetBrainsMono
+import com.hrk.myfinance.ui.theme.PlusJakartaSans
 import com.hrk.myfinance.ui.theme.PortfolioEmeraldBright
-import com.hrk.myfinance.ui.theme.PortfolioEmeraldContainer
 import com.hrk.myfinance.ui.theme.PortfolioEmeraldPrimary
 import com.hrk.myfinance.ui.theme.PortfolioPalette
+import java.util.Locale
 import kotlin.math.abs
+
+private enum class GroupDetailGroupBy(val label: String) {
+    ASSET_CLASS("Asset Class"),
+    BROKER_ACCOUNT("Broker / Account"),
+    INDEX_CATEGORY("Index Category"),
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,26 +115,37 @@ fun PortfolioGroupDetailScreen(
     onNavigateBack: () -> Unit,
     palette: PortfolioPalette,
     modifier: Modifier = Modifier,
+    availableGroups: List<String> = emptyList(),
+    onSelectGroup: (String) -> Unit = {},
+    dbName: String = "custom_quicken_fy26_27",
+    isOnline: Boolean = true,
+    transactions: List<TransactionEntity> = emptyList(),
+    isUploadingBhavcopy: Boolean = false,
+    onUploadBhavcopyClick: (() -> Unit)? = null,
+    onOpenFullLedger: (String, String) -> Unit = { _, _ -> },
+    onLoadHoldingHistory: (suspend (DrillDownHoldingRow, String?) -> List<HoldingTransactionItem>)? = null,
+    onShowMessage: (String) -> Unit = {},
 ) {
     var selectedAccount by rememberSaveable(assetGroup) { mutableStateOf<String?>(null) }
+    var expandedRowId by rememberSaveable(assetGroup) { mutableStateOf<String?>(null) }
+    var expandedHistory by remember { mutableStateOf<List<HoldingTransactionItem>>(emptyList()) }
+    var isLoadingHistory by remember { mutableStateOf(false) }
+    var searchVisible by rememberSaveable(assetGroup) { mutableStateOf(false) }
+    var searchQuery by rememberSaveable(assetGroup) { mutableStateOf("") }
     var pnlMode by rememberSaveable(assetGroup) { mutableStateOf(PnlDisplayMode.DAYS_PNL) }
     var rightMetricMode by rememberSaveable(assetGroup) {
-        mutableStateOf(
-            if (assetGroup == "Equity" || assetGroup == "Mutual Funds" || assetGroup == "Index Funds") {
-                RightMetricMode.INV_PRICE
-            } else {
-                RightMetricMode.LATEST_VALUE
-            },
-        )
+        mutableStateOf(RightMetricMode.LATEST_VALUE)
     }
-    var sortOption by rememberSaveable(assetGroup) { mutableStateOf(GroupDetailSortOption.DAYS_GAIN) }
+    var sortOption by rememberSaveable(assetGroup) { mutableStateOf(GroupDetailSortOption.NAME) }
+    var groupByMode by rememberSaveable(assetGroup) { mutableStateOf(GroupDetailGroupBy.ASSET_CLASS) }
     var showSortSheet by remember { mutableStateOf(false) }
+    val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
 
     val groupHoldings = remember(holdings, assetGroup) {
         holdings.filter { PortfolioCalculator.classifyAssetClass(it.accountType) == assetGroup }
     }
     val availableAccounts = remember(groupHoldings) {
-        groupHoldings.map { it.accountName }.filter { it.isNotBlank() }.distinct()
+        groupHoldings.map { it.accountName }.filter { it.isNotBlank() }.distinct().sorted()
     }
     val activeAccount = if (selectedAccount != null && selectedAccount in availableAccounts) {
         selectedAccount
@@ -109,23 +153,79 @@ fun PortfolioGroupDetailScreen(
         null
     }
 
-    val tableRows = remember(groupHoldings, assetGroup, activeAccount, sortOption) {
-        PortfolioCalculator.buildDrillDownRows(
+    val tableRows = remember(groupHoldings, assetGroup, activeAccount, sortOption, searchQuery) {
+        val base = PortfolioCalculator.buildDrillDownRows(
             holdings = groupHoldings,
             assetGroup = assetGroup,
             selectedAccount = activeAccount,
             sortOption = sortOption,
         )
+        val q = searchQuery.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) {
+            base
+        } else {
+            base.filter { row ->
+                row.instrumentName.lowercase(Locale.ROOT).contains(q) ||
+                    row.symbol.lowercase(Locale.ROOT).contains(q) ||
+                    row.accountLabel.lowercase(Locale.ROOT).contains(q)
+            }
+        }
     }
 
-    val totalValue = remember(tableRows) { tableRows.sumOf { it.currentValue } }
-    val totalDayChange = remember(tableRows) { tableRows.sumOf { it.dayChangeAmount } }
+    val totalValue = remember(tableRows) {
+        MoneyMath.fromPaise(tableRows.sumOf { MoneyMath.toPaise(it.currentValue) })
+    }
+    val totalInvested = remember(tableRows) {
+        MoneyMath.fromPaise(tableRows.sumOf { MoneyMath.toPaise(it.investedAmount) })
+    }
+    val totalDayChange = remember(tableRows) {
+        MoneyMath.fromPaise(tableRows.sumOf { MoneyMath.toPaise(it.dayChangeAmount) })
+    }
     val totalDayChangePct = remember(totalValue, totalDayChange) {
         val prev = totalValue - totalDayChange
         if (abs(prev) > 0.001 && totalDayChange != 0.0) {
             (totalDayChange / abs(prev)) * 100.0
         } else {
             0.0
+        }
+    }
+    val totalUnrealisedGain = remember(tableRows) {
+        MoneyMath.fromPaise(tableRows.sumOf { MoneyMath.toPaise(it.unrealisedGain) })
+    }
+    val totalUnrealisedPct = remember(totalInvested, totalUnrealisedGain) {
+        if (abs(totalInvested) > 0.001) (totalUnrealisedGain / totalInvested) * 100.0 else 0.0
+    }
+    val groupedSections = remember(tableRows, groupByMode, assetGroup) {
+        val grouped = tableRows.groupBy { row ->
+            when (groupByMode) {
+                GroupDetailGroupBy.ASSET_CLASS -> assetGroup.uppercase(Locale.ROOT)
+                GroupDetailGroupBy.BROKER_ACCOUNT -> row.accountLabel.ifBlank { "Multi-Account" }.uppercase(Locale.ROOT)
+                GroupDetailGroupBy.INDEX_CATEGORY -> row.classification.ifBlank { assetGroup }.uppercase(Locale.ROOT)
+            }
+        }
+        grouped.entries
+            .map { (title, list) ->
+                val sumPaise = list.sumOf { MoneyMath.toPaise(it.currentValue) }
+                Triple(title, MoneyMath.fromPaise(sumPaise), list)
+            }
+            .sortedByDescending { it.second }
+    }
+
+    LaunchedEffect(expandedRowId, activeAccount, tableRows) {
+        val id = expandedRowId
+        if (id == null) {
+            expandedHistory = emptyList()
+            isLoadingHistory = false
+            return@LaunchedEffect
+        }
+        val row = tableRows.firstOrNull { it.rowId == id } ?: return@LaunchedEffect
+        if (onLoadHoldingHistory != null) {
+            isLoadingHistory = true
+            expandedHistory = onLoadHoldingHistory(row, activeAccount)
+            isLoadingHistory = false
+        } else {
+            expandedHistory = PortfolioCalculator.extractHoldingTransactions(row, groupHoldings, transactions)
+            isLoadingHistory = false
         }
     }
 
@@ -143,18 +243,33 @@ fun PortfolioGroupDetailScreen(
             GroupDetailTopBar(
                 assetGroup = assetGroup,
                 groupTitle = groupTitle,
+                availableGroups = availableGroups.ifEmpty { listOf(assetGroup) },
+                onSelectGroup = onSelectGroup,
+                dbName = dbName,
+                isOnline = isOnline,
                 totalValue = totalValue,
-                dayChangePercent = totalDayChangePct,
-                isLiveUpdating = isLiveUpdating,
-                onTriggerLiveUpdate = onTriggerLiveUpdate,
+                dayChange = if (pnlMode == PnlDisplayMode.DAYS_PNL) totalDayChange else totalUnrealisedGain,
+                dayChangePercent = if (pnlMode == PnlDisplayMode.DAYS_PNL) totalDayChangePct else totalUnrealisedPct,
                 onBackClick = onNavigateBack,
                 palette = palette,
             )
 
-            AccountFilterStrip(
+            SingleRowToolbar(
+                assetGroup = assetGroup,
                 accounts = availableAccounts,
                 selectedAccount = activeAccount,
                 onSelectAccount = { selectedAccount = it },
+                groupByMode = groupByMode,
+                onSelectGroupBy = { groupByMode = it },
+                isLiveUpdating = isLiveUpdating,
+                onTriggerLiveUpdate = onTriggerLiveUpdate,
+                isUploadingBhavcopy = isUploadingBhavcopy,
+                onUploadBhavcopyClick = onUploadBhavcopyClick,
+                searchVisible = searchVisible,
+                onToggleSearch = {
+                    searchVisible = !searchVisible
+                    if (!searchVisible) searchQuery = ""
+                },
                 palette = palette,
             )
 
@@ -167,49 +282,192 @@ fun PortfolioGroupDetailScreen(
                 palette = palette,
             )
 
-            if (tableRows.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "No holdings in this group",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textSecondary,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                ) {
-                    items(
-                        items = tableRows,
-                        key = { it.rowId },
-                    ) { row ->
-                        HoldingTableRow(
-                            row = row,
-                            pnlMode = pnlMode,
-                            rightMetricMode = rightMetricMode,
-                            palette = palette,
-                        )
-                        HorizontalDivider(
-                            color = palette.drillDownDivider,
-                            thickness = 1.dp,
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                if (tableRows.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "No holdings in this group",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary,
                         )
                     }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = if (searchVisible) PaddingValues(top = 56.dp, bottom = 12.dp) else PaddingValues(bottom = 12.dp),
+                    ) {
+                        if (groupedSections.isNotEmpty()) {
+                            groupedSections.forEach { (groupName, groupTotal, sectionRows) ->
+                                val isCollapsed = collapsedGroups[groupName] == true
+                                item(key = "sec_hdr_${groupByMode.name}_$groupName") {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = palette.cardBg,
+                                        border = BorderStroke(1.dp, if (palette.isDark) palette.subtleBorder else Color(0xFFCBD5E1)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { collapsedGroups[groupName] = !isCollapsed },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isCollapsed) Icons.AutoMirrored.Rounded.KeyboardArrowRight else Icons.Rounded.KeyboardArrowDown,
+                                                    contentDescription = null,
+                                                    tint = if (palette.isDark) palette.textPrimary else Color(0xFF1E293B),
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                                Text(
+                                                    text = "$groupName (${sectionRows.size})",
+                                                    fontFamily = PlusJakartaSans,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (palette.isDark) palette.textPrimary else Color(0xFF1E293B),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Text(
+                                                text = PortfolioCalculator.formatIndianInr(groupTotal, withDecimals = false),
+                                                fontFamily = JetBrainsMono,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (palette.isDark) PortfolioEmeraldBright else Color(0xFF047857),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!isCollapsed) {
+                                    items(
+                                        items = sectionRows,
+                                        key = { "${groupName}_${it.rowId}" },
+                                    ) { row ->
+                                        val isExpanded = expandedRowId == row.rowId
+                                        val weightPct = if (totalValue > 0.0) (row.currentValue / totalValue) * 100.0 else 0.0
+                                        val txItems = if (isExpanded) expandedHistory else emptyList()
+                                        val targetLedger = remember(row, groupHoldings, activeAccount) {
+                                            activeAccount
+                                                ?: groupHoldings.firstOrNull {
+                                                    it.security.equals(row.instrumentName, ignoreCase = true) ||
+                                                        it.symbol.equals(row.symbol, ignoreCase = true)
+                                                }?.accountName
+                                                ?: row.accountLabel
+                                        }
+                                        HoldingTableRow(
+                                            row = row,
+                                            weightPct = weightPct,
+                                            pnlMode = pnlMode,
+                                            rightMetricMode = rightMetricMode,
+                                            isExpanded = isExpanded,
+                                            isLoadingHistory = isExpanded && isLoadingHistory,
+                                            txItems = txItems,
+                                            onToggleExpand = {
+                                                expandedRowId = if (isExpanded) null else row.rowId
+                                            },
+                                            onFundamentalsClick = {
+                                                onShowMessage("Fundamentals for ${row.instrumentName} coming soon")
+                                            },
+                                            onOpenFullLedgerClick = {
+                                                val searchSym = row.symbol.substringAfter(':').substringBefore('.').ifBlank { row.instrumentName }
+                                                onOpenFullLedger(targetLedger, searchSym)
+                                            },
+                                            palette = palette,
+                                        )
+                                        HorizontalDivider(
+                                            color = palette.drillDownDivider,
+                                            thickness = 1.dp,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(
+                                items = tableRows,
+                                key = { it.rowId },
+                            ) { row ->
+                                val isExpanded = expandedRowId == row.rowId
+                                val weightPct = if (totalValue > 0.0) (row.currentValue / totalValue) * 100.0 else 0.0
+                                val txItems = if (isExpanded) expandedHistory else emptyList()
+                                val targetLedger = remember(row, groupHoldings, activeAccount) {
+                                    activeAccount
+                                        ?: groupHoldings.firstOrNull {
+                                            it.security.equals(row.instrumentName, ignoreCase = true) ||
+                                                it.symbol.equals(row.symbol, ignoreCase = true)
+                                        }?.accountName
+                                        ?: row.accountLabel
+                                }
+                                HoldingTableRow(
+                                    row = row,
+                                    weightPct = weightPct,
+                                    pnlMode = pnlMode,
+                                    rightMetricMode = rightMetricMode,
+                                    isExpanded = isExpanded,
+                                    isLoadingHistory = isExpanded && isLoadingHistory,
+                                    txItems = txItems,
+                                    onToggleExpand = {
+                                        expandedRowId = if (isExpanded) null else row.rowId
+                                    },
+                                    onFundamentalsClick = {
+                                        onShowMessage("Fundamentals for ${row.instrumentName} coming soon")
+                                    },
+                                    onOpenFullLedgerClick = {
+                                        val searchSym = row.symbol.substringAfter(':').substringBefore('.').ifBlank { row.instrumentName }
+                                        onOpenFullLedger(targetLedger, searchSym)
+                                    },
+                                    palette = palette,
+                                )
+                                HorizontalDivider(
+                                    color = palette.drillDownDivider,
+                                    thickness = 1.dp,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (searchVisible) {
+                    FloatingSearchPill(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onClose = {
+                            searchQuery = ""
+                            searchVisible = false
+                        },
+                        palette = palette,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
                 }
             }
 
             GroupDetailStickyFooter(
                 totalValue = totalValue,
+                pnlMode = pnlMode,
                 totalDayChange = totalDayChange,
                 totalDayChangePct = totalDayChangePct,
-                activeSortLabel = sortOption.label,
-                onSortClick = { showSortSheet = true },
+                totalUnrealisedGain = totalUnrealisedGain,
+                totalUnrealisedPct = totalUnrealisedPct,
+                selectedSort = sortOption,
+                onSelectSort = { sortOption = it },
                 palette = palette,
             )
         }
@@ -240,17 +498,179 @@ fun PortfolioGroupDetailScreen(
 private fun GroupDetailTopBar(
     assetGroup: String,
     groupTitle: String,
+    availableGroups: List<String>,
+    onSelectGroup: (String) -> Unit,
+    dbName: String,
+    isOnline: Boolean,
     totalValue: Double,
+    dayChange: Double,
     dayChangePercent: Double,
-    isLiveUpdating: Boolean,
-    onTriggerLiveUpdate: () -> Unit,
     onBackClick: () -> Unit,
     palette: PortfolioPalette,
 ) {
-    val isDayPositive = dayChangePercent >= 0.0
-    val pillBg = if (isDayPositive) BadgePositiveSolid else BadgeNegativeSolid
-    val liveActionLabel = when (assetGroup) {
-        "Equity" -> "Yahoo"
+    val isDayPositive = dayChange >= 0.0
+    val pillBg = if (isDayPositive) Color(0xFF047857) else BadgeNegativeSolid
+    val emeraldBorder = if (palette.isDark) PortfolioEmeraldPrimary else Color(0xFF065F46)
+    val cardBorder = if (palette.isDark) palette.subtleBorder else Color(0xFFCBD5E1)
+    var groupMenuExpanded by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.cardBg,
+        border = BorderStroke(1.dp, cardBorder),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            // Core Heading Row: Back + Equity ⌄ on left, Total + P&L pill on right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    IconButton(
+                        onClick = onBackClick,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Portfolio",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+
+                    Box {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = palette.cardBg,
+                            border = BorderStroke(1.dp, emeraldBorder),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { groupMenuExpanded = true },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = groupTitle,
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.5.sp,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Switch asset group",
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = groupMenuExpanded,
+                            onDismissRequest = { groupMenuExpanded = false },
+                        ) {
+                            availableGroups.forEach { grp ->
+                                val isSelected = grp == assetGroup
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = grp,
+                                                fontFamily = PlusJakartaSans,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            )
+                                            if (isSelected) {
+                                                Spacer(Modifier.width(12.dp))
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = palette.positiveText,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        groupMenuExpanded = false
+                                        onSelectGroup(grp)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = PortfolioCalculator.formatIndianInr(totalValue, withDecimals = false),
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp,
+                        color = if (totalValue < 0.0) palette.negativeText else palette.textPrimary,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = pillBg,
+                    ) {
+                        Text(
+                            text = "${PortfolioCalculator.formatCompactInr(dayChange, decimals = 1, showSign = true)} (${PortfolioCalculator.formatPercent(dayChangePercent)})",
+                            fontFamily = JetBrainsMono,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SingleRowToolbar(
+    assetGroup: String,
+    accounts: List<String>,
+    selectedAccount: String?,
+    onSelectAccount: (String?) -> Unit,
+    groupByMode: GroupDetailGroupBy,
+    onSelectGroupBy: (GroupDetailGroupBy) -> Unit,
+    isLiveUpdating: Boolean,
+    onTriggerLiveUpdate: () -> Unit,
+    isUploadingBhavcopy: Boolean,
+    onUploadBhavcopyClick: (() -> Unit)?,
+    searchVisible: Boolean,
+    onToggleSearch: () -> Unit,
+    palette: PortfolioPalette,
+) {
+    var memberMenuExpanded by remember { mutableStateOf(false) }
+    var groupByMenuExpanded by remember { mutableStateOf(false) }
+    val emeraldBorder = if (palette.isDark) PortfolioEmeraldPrimary else Color(0xFF065F46)
+    val accent = if (palette.isDark) PortfolioEmeraldBright else Color(0xFF065F46)
+    val liveLabel = when (assetGroup) {
+        "Equity" -> "NSE"
         "Mutual Funds", "Index Funds" -> "AMFI"
         else -> "Live"
     }
@@ -259,192 +679,336 @@ private fun GroupDetailTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.drillDownBg)
-            .padding(start = 6.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(
-            onClick = onBackClick,
-            modifier = Modifier.minimumInteractiveComponentSize(),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back to Portfolio",
-                tint = palette.textPrimary,
-            )
-        }
-
-        Text(
-            text = groupTitle,
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-            ),
-            color = palette.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-
-        Spacer(modifier = Modifier.width(6.dp))
-        LivePricePillButton(
-            label = liveActionLabel,
-            isLoading = isLiveUpdating,
-            onClick = onTriggerLiveUpdate,
-            palette = palette,
-        )
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = PortfolioCalculator.formatIndianInr(totalValue, withDecimals = false),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = JetBrainsMono,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                ),
-                color = if (totalValue < 0.0) palette.negativeText else palette.textPrimary,
-            )
-            Spacer(modifier = Modifier.height(3.dp))
+        // 1. Member: All ⌄
+        Box {
             Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = pillBg,
+                shape = RoundedCornerShape(8.dp),
+                color = palette.cardBg,
+                border = BorderStroke(1.dp, emeraldBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { memberMenuExpanded = true },
             ) {
-                Text(
-                    text = PortfolioCalculator.formatPercent(dayChangePercent, showSign = true),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMono,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                    ),
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LivePricePillButton(
-    label: String,
-    isLoading: Boolean,
-    onClick: () -> Unit,
-    palette: PortfolioPalette,
-) {
-    Box(
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = !isLoading, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = PortfolioEmeraldContainer.copy(alpha = if (palette.isDark) (if (isLoading) 0.45f else 0.72f) else 0.14f),
-            border = BorderStroke(
-                width = 1.dp,
-                color = PortfolioEmeraldPrimary.copy(alpha = if (isLoading) 0.4f else 0.75f),
-            ),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                val accent = if (palette.isDark) PortfolioEmeraldBright else PortfolioEmeraldPrimary
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        strokeWidth = 1.8.dp,
-                        color = accent,
-                        modifier = Modifier.size(13.dp),
+                Row(
+                    modifier = Modifier.padding(start = 7.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Member: ${selectedAccount ?: "All"}",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.5.sp,
+                        color = palette.textPrimary,
+                        maxLines = 1,
                     )
-                } else {
                     Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "Refresh live prices",
-                        tint = accent,
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Filter by member",
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(14.dp),
                     )
                 }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium.copy(
+            }
+
+            DropdownMenu(
+                expanded = memberMenuExpanded,
+                onDismissRequest = { memberMenuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "All",
+                                fontFamily = PlusJakartaSans,
+                                fontWeight = if (selectedAccount == null) FontWeight.Bold else FontWeight.Normal,
+                            )
+                            if (selectedAccount == null) {
+                                Spacer(Modifier.width(12.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = palette.positiveText,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        onSelectAccount(null)
+                        memberMenuExpanded = false
+                    },
+                )
+                accounts.forEach { account ->
+                    val isSelected = selectedAccount == account
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = account,
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                )
+                                if (isSelected) {
+                                    Spacer(Modifier.width(12.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = palette.positiveText,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            onSelectAccount(account)
+                            memberMenuExpanded = false
+                        },
+                    )
+                }
+            }
+        }
+
+        // 2. Group by: Asset Class ⌄ compact dropdown pill
+        Box {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = palette.cardBg,
+                border = BorderStroke(1.dp, emeraldBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { groupByMenuExpanded = true },
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 7.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Group by: ${groupByMode.label}",
+                        fontFamily = PlusJakartaSans,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp,
-                    ),
+                        fontSize = 10.5.sp,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Group by",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = groupByMenuExpanded,
+                onDismissRequest = { groupByMenuExpanded = false },
+            ) {
+                GroupDetailGroupBy.entries.forEach { mode ->
+                    val isSelected = mode == groupByMode
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    fontFamily = PlusJakartaSans,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                )
+                                if (isSelected) {
+                                    Spacer(Modifier.width(12.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = palette.positiveText,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            onSelectGroupBy(mode)
+                            groupByMenuExpanded = false
+                        },
+                    )
+                }
+            }
+        }
+
+        // 3. NSE compact pill
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = palette.cardBg,
+            border = BorderStroke(1.dp, emeraldBorder),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = !isLiveUpdating, onClick = onTriggerLiveUpdate),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                if (isLiveUpdating) {
+                    CircularProgressIndicator(
+                        strokeWidth = 1.6.dp,
+                        color = accent,
+                        modifier = Modifier.size(11.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh $liveLabel",
+                        tint = accent,
+                        modifier = Modifier.size(12.dp),
+                    )
+                }
+                Text(
+                    text = liveLabel,
+                    fontFamily = PlusJakartaSans,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.5.sp,
                     color = accent,
                     maxLines = 1,
                 )
             }
         }
+
+        // 3. Bhavcopy compact pill
+        if (onUploadBhavcopyClick != null) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = palette.cardBg,
+                border = BorderStroke(1.dp, emeraldBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !isUploadingBhavcopy, onClick = onUploadBhavcopyClick),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    if (isUploadingBhavcopy) {
+                        CircularProgressIndicator(
+                            strokeWidth = 1.6.dp,
+                            color = accent,
+                            modifier = Modifier.size(11.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.UploadFile,
+                            contentDescription = "Upload Bhavcopy",
+                            tint = accent,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                    Text(
+                        text = if (isUploadingBhavcopy) "Uploading" else "Bhavcopy",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.5.sp,
+                        color = accent,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // 5. Search icon button on the far right
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (searchVisible) emeraldBorder else palette.cardBg,
+            border = BorderStroke(1.dp, if (searchVisible) emeraldBorder else palette.subtleBorder),
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggleSearch),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Search holdings",
+                    tint = if (searchVisible) Color.White else palette.textPrimary,
+                    modifier = Modifier.size(15.dp),
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun AccountFilterStrip(
-    accounts: List<String>,
-    selectedAccount: String?,
-    onSelectAccount: (String?) -> Unit,
+private fun FloatingSearchPill(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
     palette: PortfolioPalette,
-) {
-    LazyRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(palette.drillDownBg)
-            .padding(bottom = 12.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "acct_all") {
-            AccountFilterPill(
-                label = "All",
-                selected = selectedAccount == null,
-                onClick = { onSelectAccount(null) },
-                palette = palette,
-            )
-        }
-        items(accounts, key = { it }) { account ->
-            AccountFilterPill(
-                label = account,
-                selected = selectedAccount == account,
-                onClick = { onSelectAccount(account) },
-                palette = palette,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AccountFilterPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    palette: PortfolioPalette,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (selected) FilterChipActiveGreen else Color.Transparent,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) FilterChipActiveGreen else palette.drillDownDivider,
-        ),
-        modifier = Modifier
-            .height(36.dp)
-            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(999.dp),
+        color = palette.cardBg,
+        border = BorderStroke(1.dp, palette.subtleBorder),
+        shadowElevation = 4.dp,
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 12.sp,
-                ),
-                color = if (selected) Color.White else palette.textSecondary,
-                maxLines = 1,
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = palette.textSecondary,
+                modifier = Modifier.size(17.dp),
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Search holdings...",
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 13.sp,
+                        color = palette.textSecondary,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 13.sp,
+                        color = palette.textPrimary,
+                    ),
+                    cursorBrush = SolidColor(palette.positiveText),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "Close search",
+                tint = palette.textSecondary,
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable(onClick = onClose),
             )
         }
     }
@@ -459,21 +1023,21 @@ private fun GroupDetailTableHeader(
     onCycleRightMetric: () -> Unit,
     palette: PortfolioPalette,
 ) {
-    val accent = if (palette.isDark) PortfolioEmeraldBright else PortfolioEmeraldPrimary
+    val accent = if (palette.isDark) PortfolioEmeraldBright else Color(0xFF065F46)
     Column(modifier = Modifier.fillMaxWidth()) {
         HorizontalDivider(color = palette.drillDownDivider, thickness = 1.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.drillDownSurface)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = leftColumnTitle,
                 style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.5.sp,
                 ),
                 color = palette.textSecondary,
                 modifier = Modifier.weight(1.35f),
@@ -484,7 +1048,7 @@ private fun GroupDetailTableHeader(
                     .weight(1.0f)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onTogglePnlMode)
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -492,13 +1056,13 @@ private fun GroupDetailTableHeader(
                     imageVector = Icons.Filled.ArrowDropDown,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(15.dp),
                 )
                 Text(
                     text = pnlMode.headerLabel,
                     style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
                     ),
                     color = palette.textPrimary,
                     maxLines = 1,
@@ -511,7 +1075,7 @@ private fun GroupDetailTableHeader(
                     .weight(0.95f)
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(onClick = onCycleRightMetric)
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -519,13 +1083,13 @@ private fun GroupDetailTableHeader(
                     imageVector = Icons.Filled.ArrowDropDown,
                     contentDescription = null,
                     tint = accent,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(15.dp),
                 )
                 Text(
                     text = rightMetricMode.headerLabel,
                     style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
                     ),
                     color = palette.textPrimary,
                     maxLines = 1,
@@ -540,8 +1104,15 @@ private fun GroupDetailTableHeader(
 @Composable
 private fun HoldingTableRow(
     row: DrillDownHoldingRow,
+    weightPct: Double,
     pnlMode: PnlDisplayMode,
     rightMetricMode: RightMetricMode,
+    isExpanded: Boolean,
+    isLoadingHistory: Boolean,
+    txItems: List<HoldingTransactionItem>,
+    onToggleExpand: () -> Unit,
+    onFundamentalsClick: () -> Unit,
+    onOpenFullLedgerClick: () -> Unit,
     palette: PortfolioPalette,
 ) {
     val badgeAmount = when (pnlMode) {
@@ -557,17 +1128,17 @@ private fun HoldingTableRow(
     val rightValueText = when (rightMetricMode) {
         RightMetricMode.INV_PRICE -> {
             if (row.avgBuyPrice > 0.0) {
-                PortfolioCalculator.formatIndianNumber(row.avgBuyPrice, withDecimals = true)
+                PortfolioCalculator.formatIndianInr(row.avgBuyPrice, withDecimals = true)
             } else {
                 "—"
             }
         }
         RightMetricMode.LATEST_VALUE -> {
-            PortfolioCalculator.formatIndianNumber(row.currentValue, withDecimals = false)
+            PortfolioCalculator.formatIndianInr(row.currentValue, withDecimals = false)
         }
         RightMetricMode.INVESTED -> {
             if (row.investedAmount > 0.0) {
-                PortfolioCalculator.formatIndianNumber(row.investedAmount, withDecimals = false)
+                PortfolioCalculator.formatIndianInr(row.investedAmount, withDecimals = false)
             } else {
                 "—"
             }
@@ -589,157 +1160,361 @@ private fun HoldingTableRow(
         }
     }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(palette.drillDownBg)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(if (palette.isDark) palette.drillDownBg else Color.White)
+            .animateContentSize()
+            .clickable(onClick = onToggleExpand),
     ) {
-        Column(
+        Row(
             modifier = Modifier
-                .weight(1.35f)
-                .padding(end = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = row.instrumentName,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp,
-                ),
-                color = palette.textPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = if (qtySubTag.isNotEmpty()) "$cmpText ($qtySubTag)" else cmpText,
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = JetBrainsMono,
-                    fontSize = 11.sp,
-                ),
-                color = palette.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                modifier = Modifier
+                    .weight(1.35f)
+                    .padding(end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = row.instrumentName,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                    ),
+                    color = palette.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (qtySubTag.isNotEmpty()) "$cmpText ($qtySubTag)" else cmpText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.5.sp,
+                    ),
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Box(
+                modifier = Modifier.weight(1.0f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = badgeColor,
+                    modifier = Modifier.widthIn(min = 80.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = PortfolioCalculator.formatIndianNumber(badgeAmount, withDecimals = false),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = PortfolioCalculator.formatPercent(badgePercent, showSign = true),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMono,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 9.5.sp,
+                            ),
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(0.95f),
+                horizontalAlignment = Alignment.End,
+            ) {
+                Text(
+                    text = rightValueText,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                    ),
+                    color = palette.textPrimary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                )
+                Text(
+                    text = String.format(Locale.US, "%.1f%% wt", weightPct),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 9.5.sp,
+                    ),
+                    color = palette.textSecondary,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                )
+            }
         }
 
-        Box(
-            modifier = Modifier.weight(1.0f),
-            contentAlignment = Alignment.Center,
-        ) {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = badgeColor,
-                modifier = Modifier.widthIn(min = 84.dp),
+        AnimatedVisibility(visible = isExpanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (palette.isDark) palette.elevatedBg else Color(0xFFF8FAFC))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                HorizontalDivider(color = palette.drillDownDivider, thickness = 1.dp)
+
+                if (isLoadingHistory) {
+                    Text(
+                        text = "Loading transactions...",
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
+                    )
+                } else if (txItems.isEmpty()) {
+                    Text(
+                        text = "No investment transactions found — tap Open Full Ledger ↗",
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        txItems.forEach { tx ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${tx.formattedDate} • ${tx.action}",
+                                    fontFamily = PlusJakartaSans,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textSecondary,
+                                )
+                                Text(
+                                    text = if (tx.qtyText != "—") "${tx.qtyText} @ ${tx.priceText}" else tx.priceText,
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = PortfolioCalculator.formatIndianNumber(badgeAmount, withDecimals = false),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMono,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
-                        ),
-                        color = Color.White,
-                        maxLines = 1,
+                        text = "Fundamentals",
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                        color = palette.textPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onFundamentalsClick)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
+                    Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = PortfolioCalculator.formatPercent(badgePercent, showSign = true),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMono,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 10.sp,
-                        ),
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
+                        text = "Open Full Ledger ↗",
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                        color = palette.positiveText,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onOpenFullLedgerClick)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }
         }
-
-        Text(
-            text = rightValueText,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontFamily = JetBrainsMono,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.5.sp,
-            ),
-            color = palette.textPrimary,
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            modifier = Modifier.weight(0.95f),
-        )
     }
 }
 
 @Composable
 private fun GroupDetailStickyFooter(
     totalValue: Double,
+    pnlMode: PnlDisplayMode,
     totalDayChange: Double,
     totalDayChangePct: Double,
-    activeSortLabel: String,
-    onSortClick: () -> Unit,
+    totalUnrealisedGain: Double,
+    totalUnrealisedPct: Double,
+    selectedSort: GroupDetailSortOption,
+    onSelectSort: (GroupDetailSortOption) -> Unit,
     palette: PortfolioPalette,
 ) {
-    val isPositive = totalDayChange >= 0.0
+    val activeAmt = if (pnlMode == PnlDisplayMode.DAYS_PNL) totalDayChange else totalUnrealisedGain
+    val activePct = if (pnlMode == PnlDisplayMode.DAYS_PNL) totalDayChangePct else totalUnrealisedPct
+    val activeLabel = if (pnlMode == PnlDisplayMode.DAYS_PNL) "Day's:" else "Total P&L:"
+    val isPositive = activeAmt >= 0.0
     val dayChangeColor = if (isPositive) palette.positiveText else palette.negativeText
+    val cardBorder = if (palette.isDark) palette.subtleBorder else Color(0xFFCBD5E1)
+    var sortMenuExpanded by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        HorizontalDivider(color = palette.drillDownDivider, thickness = 1.dp)
-        Row(
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.cardBg,
+        border = BorderStroke(1.dp, cardBorder),
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(palette.drillDownSurface)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Total: ${PortfolioCalculator.formatIndianInr(totalValue, withDecimals = false)}",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = JetBrainsMono,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.5.sp,
-                    ),
-                    color = palette.textPrimary,
-                )
-                Text(
-                    text = "Day's Change: ${PortfolioCalculator.formatIndianInr(totalDayChange, withDecimals = false, showSign = true)} (${PortfolioCalculator.formatPercent(totalDayChangePct)})",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = JetBrainsMono,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.5.sp,
-                    ),
-                    color = dayChangeColor,
-                )
+            // Centered Sort By • <Option> ▾ pill above Totals
+            Box(contentAlignment = Alignment.Center) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = palette.drillDownBg,
+                    border = BorderStroke(1.dp, cardBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { sortMenuExpanded = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Menu,
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "Sort By • ${selectedSort.label}",
+                            fontFamily = PlusJakartaSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Sort options",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = sortMenuExpanded,
+                    onDismissRequest = { sortMenuExpanded = false },
+                ) {
+                    GroupDetailSortOption.entries.forEach { option ->
+                        val isSelected = option == selectedSort
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        fontFamily = PlusJakartaSans,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                    if (isSelected) {
+                                        Spacer(Modifier.width(12.dp))
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = palette.positiveText,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            },
+                            onClick = {
+                                onSelectSort(option)
+                                sortMenuExpanded = false
+                            },
+                        )
+                    }
+                }
             }
 
-            OutlinedButton(
-                onClick = onSortClick,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, palette.drillDownDivider),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Menu,
-                    contentDescription = null,
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Sort: $activeSortLabel",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                    ),
-                    color = palette.textPrimary,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = "Total:",
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        color = palette.textSecondary,
+                    )
+                    Text(
+                        text = PortfolioCalculator.formatIndianInr(totalValue, withDecimals = false),
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = palette.textPrimary,
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = activeLabel,
+                        fontFamily = PlusJakartaSans,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        color = palette.textSecondary,
+                    )
+                    Text(
+                        text = "${PortfolioCalculator.formatIndianInr(activeAmt, withDecimals = false, showSign = true)} (${PortfolioCalculator.formatPercent(activePct)})",
+                        fontFamily = JetBrainsMono,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        color = dayChangeColor,
+                    )
+                }
             }
         }
     }
@@ -792,7 +1567,7 @@ private fun SortByBottomSheetContent(
                 Text(
                     text = option.label,
                     style = MaterialTheme.typography.bodyLarge.copy(
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                     ),
                     color = if (isSelected) palette.textPrimary else palette.textSecondary,
                 )

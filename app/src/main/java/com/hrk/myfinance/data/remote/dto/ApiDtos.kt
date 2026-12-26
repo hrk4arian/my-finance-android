@@ -187,6 +187,20 @@ data class QueuedTransactionPayload(
     val localReceiptPath: String? = null,
     val receiptOriginalName: String? = null,
     val receiptMimeType: String? = null,
+    val localBhavcopyPath: String? = null,
+    val bhavcopyFileName: String? = null,
+    val bhavcopyMimeType: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class BhavcopyUploadResponse(
+    val success: Boolean = false,
+    val message: String? = null,
+    val error: String? = null,
+    @Json(name = "updated_count") val updatedCount: Int = 0,
+    @Json(name = "historical_archived_count") val historicalArchivedCount: Int = 0,
+    @Json(name = "trade_date") val tradeDate: String? = null,
+    @Json(name = "price_date") val priceDate: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -249,6 +263,23 @@ data class LivePriceDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class InvestmentHistoryDto(
+    val id: Long = 0L,
+    @Json(name = "account_id") val accountId: Long = 0L,
+    val date: String = "",
+    val action: String = "",
+    val security: String = "",
+    val symbol: String? = null,
+    val shares: Double = 0.0,
+    val price: Double = 0.0,
+    val commission: Double = 0.0,
+    val amount: Double = 0.0,
+    val memo: String? = null,
+    val tag: String? = null,
+    val classification: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class IndexQuoteDto(
     val value: Double = 0.0,
     val change: Double? = null,
@@ -262,4 +293,25 @@ data class MarketIndicesResponse(
     val nifty: IndexQuoteDto? = null,
     val midcap: IndexQuoteDto? = null,
     val smallcap: IndexQuoteDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class AccountAttachmentDto(
+    val filename: String,
+    val url: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class InvestmentCreateRequest(
+    @Json(name = "account_id") val accountId: Long,
+    val date: String,
+    val action: String,
+    val security: String,
+    val memo: String = "",
+    val tag: String = "",
+    val symbol: String = "",
+    val shares: Double = 0.0,
+    val price: Double = 0.0,
+    val commission: Double = 0.0,
+    val amount: Double = 0.0,
 )

@@ -1,6 +1,7 @@
 package com.hrk.myfinance
 
 import com.hrk.myfinance.data.local.entity.PortfolioHoldingEntity
+import com.hrk.myfinance.data.local.entity.TransactionEntity
 import com.hrk.myfinance.domain.GroupDetailSortOption
 import com.hrk.myfinance.domain.HoldingSortOption
 import com.hrk.myfinance.domain.PortfolioCalculator
@@ -243,5 +244,132 @@ class PortfolioCalculatorTest {
         )
         assertEquals(1, searched.size)
         assertEquals("Parag Parikh Flexi Cap", searched.first().security)
+    }
+
+    @Test
+    fun assetGroupsAndSlices_orderAsEquityMutualFundsFixedDeposits() {
+        val holdings = listOf(
+            PortfolioHoldingEntity(
+                dbName = "db",
+                symbol = "FD-HDFC",
+                accountId = 10L,
+                accountName = "HRK FD",
+                accountType = "Fixed Deposit",
+                member = "HRK",
+                security = "HDFC FD",
+                shortName = "HDFC FD",
+                classification = "FD",
+                shares = 1.0,
+                avgPrice = 500000.0,
+                totalCost = 500000.0,
+                cmp = 520000.0,
+                prevClose = 520000.0,
+                marketValue = 520000.0,
+                xirr = null,
+            ),
+            PortfolioHoldingEntity(
+                dbName = "db",
+                symbol = "SC:122639",
+                accountId = 11L,
+                accountName = "HRK MF",
+                accountType = "Mutual Fund",
+                member = "HRK",
+                security = "PPFAS",
+                shortName = "PPFAS",
+                classification = "MF",
+                shares = 100.0,
+                avgPrice = 50.0,
+                totalCost = 5000.0,
+                cmp = 60.0,
+                prevClose = 60.0,
+                marketValue = 6000.0,
+                xirr = null,
+            ),
+            PortfolioHoldingEntity(
+                dbName = "db",
+                symbol = "INFY.NS",
+                accountId = 12L,
+                accountName = "HRK Equity",
+                accountType = "Investment (Equity)",
+                member = "HRK",
+                security = "Infosys",
+                shortName = "INFY",
+                classification = "Equity",
+                shares = 1.0,
+                avgPrice = 1000.0,
+                totalCost = 1000.0,
+                cmp = 1200.0,
+                prevClose = 1200.0,
+                marketValue = 1200.0,
+                xirr = null,
+            ),
+        )
+
+        val slices = PortfolioCalculator.computeAllocationSlices(holdings)
+        assertEquals(listOf("Equity", "Mutual Funds", "Fixed Deposits"), slices.map { it.groupKey })
+
+        val (_, rows) = PortfolioCalculator.compute(holdings, isSummaryMode = false)
+        val groups = PortfolioCalculator.computeAssetGroups(rows)
+        assertEquals(listOf("Equity", "Mutual Funds", "Fixed Deposits"), groups.map { it.groupKey })
+
+        val sortedRows = PortfolioCalculator.filterAndSortHoldings(rows, "", HoldingSortOption.VALUE_DESC)
+        assertEquals(listOf("Equity", "Mutual Funds", "Fixed Deposits"), sortedRows.map { it.assetClass })
+    }
+
+    @Test
+    fun extractHoldingTransactions_formatsDateActionAndQtyPriceNewestFirst() {
+        val holdings = sampleHoldings()
+        val infyRow = PortfolioCalculator.buildDrillDownRows(
+            holdings = holdings,
+            assetGroup = "Equity",
+            selectedAccount = null,
+            sortOption = GroupDetailSortOption.NAME,
+        ).first()
+
+        val txns = listOf(
+            TransactionEntity(
+                localId = "t1",
+                dbName = "db",
+                clientUuid = "u1",
+                accountId = 1L,
+                date = "2026-04-10",
+                payee = "Infosys",
+                category = "Investment",
+                memo = "Auto-Sync: Buy 10 @ 1400.00",
+                amount = -14000.0,
+            ),
+            TransactionEntity(
+                localId = "t2",
+                dbName = "db",
+                clientUuid = "u2",
+                accountId = 2L,
+                date = "2026-08-15",
+                payee = "Infosys",
+                category = "Investment",
+                memo = "Auto-Sync: Sell 2 @ 1625.50",
+                amount = 3251.0,
+            ),
+            TransactionEntity(
+                localId = "t3",
+                dbName = "db",
+                clientUuid = "u3",
+                accountId = 1L,
+                date = "2026-09-01",
+                payee = "Infosys",
+                category = "Investment",
+                memo = "Auto-Sync: Buy 1 @ 1600",
+                amount = -1600.0,
+                isPendingDelete = true,
+            ),
+        )
+
+        val extracted = PortfolioCalculator.extractHoldingTransactions(infyRow, holdings, txns)
+        assertEquals(2, extracted.size)
+        assertEquals("15/08/2026", extracted[0].formattedDate)
+        assertEquals("Sell", extracted[0].action)
+        assertEquals("2", extracted[0].qtyText)
+        assertEquals("₹1,625.50", extracted[0].priceText)
+        assertEquals("10/04/2026", extracted[1].formattedDate)
+        assertEquals("Buy", extracted[1].action)
     }
 }

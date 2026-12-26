@@ -12,14 +12,27 @@ import com.hrk.myfinance.data.local.entity.SyncStatus
 import com.hrk.myfinance.data.local.entity.TagEntity
 import com.hrk.myfinance.data.local.entity.TransactionEntity
 import com.hrk.myfinance.data.remote.FinanceApiService
+import com.hrk.myfinance.data.remote.dto.InvestmentCreateRequest
 import com.hrk.myfinance.data.remote.dto.QueuedSplitLinePayload
 import com.hrk.myfinance.data.remote.dto.QueuedTransactionPayload
 import com.hrk.myfinance.data.remote.dto.TransactionDto
 import com.hrk.myfinance.domain.MoneyMath
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
+
+data class OfflineFetchSummary(
+    val accountsCount: Int,
+    val transactionsCount: Int,
+    val holdingsCount: Int,
+    val attachmentsCount: Int,
+    val downloadedFilesCount: Int = 0,
+    val failedFilesCount: Int = 0,
+) {
+    val totalRecords: Int get() = accountsCount + transactionsCount + holdingsCount + attachmentsCount
+}
 
 class FinanceRepository(
     private val db: AppDatabase,
@@ -32,6 +45,7 @@ class FinanceRepository(
     private val queueDao = db.syncQueueDao()
     private val ledgerDao = db.ledgerCacheDao()
     private val payloadAdapter = moshi.adapter(QueuedTransactionPayload::class.java)
+    private val investmentPayloadAdapter = moshi.adapter(InvestmentCreateRequest::class.java)
     private val attachmentListAdapter = moshi.adapter<List<com.hrk.myfinance.data.remote.dto.AttachmentDto>>(
         com.squareup.moshi.Types.newParameterizedType(
             List::class.java,
@@ -586,6 +600,161 @@ class FinanceRepository(
                 )
             }
         }
+    }
+
+    suspend fun enqueueCreateInvestment(
+        dbName: String,
+        req: InvestmentCreateRequest,
+    ): String {
+        val clientUuid = UUID.randomUUID().toString()
+        val localId = UUID.randomUUID().toString()
+        val signedAmt = when (req.action.lowercase()) {
+            "sell", "dividend", "interest", "deposit" -> kotlin.math.abs(req.amount)
+            else -> -kotlin.math.abs(req.amount)
+        }
+        val detailMemo = buildString {
+            if (req.shares > 0.0 && req.price > 0.0) {
+                append("${req.shares} qty @ ₹${MoneyMath.round2(req.price)}")
+                if (req.commission > 0.0) append(" + ₹${MoneyMath.round2(req.commission)} chg")
+            }
+            if (req.memo.isNotBlank()) {
+                if (isNotEmpty()) append(" • ")
+                append(req.memo.trim())
+            }
+        }
+        val entity = TransactionEntity(
+            localId = localId,
+            dbName = dbName,
+            serverId = null,
+            clientUuid = clientUuid,
+            accountId = req.accountId,
+            date = req.date,
+            payee = req.security.ifBlank { req.symbol },
+            category = req.action.uppercase(),
+            tag = req.tag,
+            memo = detailMemo,
+            amount = MoneyMath.round2(signedAmt),
+            syncStatus = SyncStatus.PENDING,
+        )
+        val queueItem = SyncQueueEntity(
+            clientUuid = clientUuid,
+            targetDb = dbName,
+            operationType = SyncOpType.CREATE_INVESTMENT,
+            accountId = req.accountId,
+            payloadJson = investmentPayloadAdapter.toJson(req),
+            status = SyncStatus.PENDING,
+        )
+        db.withTransaction {
+            txnDao.upsertAll(listOf(entity))
+            queueDao.insert(queueItem)
+        }
+        return clientUuid
+    }
+
+    suspend fun refreshAccountAttachments(
+        dbName: String,
+        accountId: Long,
+        receiptRepository: ReceiptRepository,
+    ): Result<List<com.hrk.myfinance.data.remote.dto.AccountAttachmentDto>> = runCatching {
+        val res = api.getAccountAttachments(dbName, accountId)
+        if (!res.isSuccessful) error("Attachments HTTP ${res.code()}")
+        val list = res.body().orEmpty()
+        receiptRepository.saveCachedAccountAttachments(dbName, accountId, list)
+        list
+    }
+
+    suspend fun fetchAllOfflineData(
+        dbName: String,
+        portfolioRepository: PortfolioRepository,
+        receiptRepository: ReceiptRepository,
+        baseUrl: String,
+        onProgress: (String) -> Unit,
+    ): Result<OfflineFetchSummary> = runCatching {
+        onProgress("Fetching accounts & lookups…")
+        refreshAccountsAndLookups(dbName).getOrThrow()
+
+        val accounts = accountDao.observeAccounts(dbName).first()
+        var txnCount = 0
+        var attCount = 0
+        val pendingDownloads = linkedMapOf<String, String>() // remotePath -> cacheFilename
+
+        accounts.forEachIndexed { idx, acc ->
+            onProgress("Fetching transactions (${idx + 1}/${accounts.size}): ${acc.name}…")
+            if (acc.type.contains("Investment", ignoreCase = true)) {
+                runCatching { portfolioRepository.getAccountInvestments(dbName, acc.id, isOnline = true) }
+            }
+            val txRes = refreshAccountTransactions(dbName, acc.id)
+            if (txRes.isSuccess) {
+                txnCount += txnDao.observeAccountTransactions(dbName, acc.id).first().size
+            }
+            val attRes = refreshAccountAttachments(dbName, acc.id, receiptRepository)
+            attRes.onSuccess { list ->
+                attCount += list.size
+                list.forEach { dto ->
+                    if (dto.url.isNotBlank()) {
+                        pendingDownloads.putIfAbsent(dto.url, dto.filename)
+                    }
+                }
+            }
+        }
+
+        // Collect all entry-wise & split attachments from cached transactions
+        val allCachedTxns = txnDao.observeAllForDb(dbName).first()
+        allCachedTxns.forEach { row ->
+            val atts = receiptRepository.parseAttachments(row.attachmentsJson)
+            atts.forEach { att ->
+                if (!att.pendingUpload) {
+                    val remote = att.path?.takeIf { it.isNotBlank() }
+                        ?: att.filename?.takeIf { it.isNotBlank() }?.let { "/attachments/entries/$it" }
+                    val key = att.filename?.takeIf { it.isNotBlank() }
+                        ?: remote?.substringAfterLast('/')?.substringBefore('?')
+                        ?: att.originalName
+                    if (!remote.isNullOrBlank() && !key.isNullOrBlank()) {
+                        pendingDownloads.putIfAbsent(remote, key)
+                    }
+                }
+            }
+        }
+
+        onProgress("Fetching ledgers…")
+        runCatching { refreshUnifiedLedgers(dbName) }
+
+        onProgress("Fetching portfolio & market prices…")
+        runCatching { portfolioRepository.refreshPortfolio(dbName) }
+        val holdingsCount = portfolioRepository.observeHoldings(dbName).first().size
+
+        var downloadedFiles = 0
+        var failedFiles = 0
+        val downloadEntries = pendingDownloads.entries.toList()
+        downloadEntries.forEachIndexed { idx, (remotePath, cacheKey) ->
+            val alreadyCached = receiptRepository.getCachedAttachmentFile(dbName, cacheKey) != null
+            if (alreadyCached) {
+                downloadedFiles++
+            } else {
+                onProgress("Downloading attachments (${idx + 1}/${downloadEntries.size})…")
+                try {
+                    val res = receiptRepository.downloadAndCacheAttachment(
+                        dbName = dbName,
+                        api = api,
+                        baseUrl = baseUrl,
+                        remotePath = remotePath,
+                        filename = cacheKey,
+                    )
+                    if (res.isSuccess) downloadedFiles++ else failedFiles++
+                } catch (_: Throwable) {
+                    failedFiles++
+                }
+            }
+        }
+
+        OfflineFetchSummary(
+            accountsCount = accounts.size,
+            transactionsCount = txnCount,
+            holdingsCount = holdingsCount,
+            attachmentsCount = attCount,
+            downloadedFilesCount = downloadedFiles,
+            failedFilesCount = failedFiles,
+        )
     }
 
     private fun TransactionDto.toEntity(

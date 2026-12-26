@@ -1,6 +1,7 @@
 package com.hrk.myfinance.domain
 
 import com.hrk.myfinance.data.local.entity.PortfolioHoldingEntity
+import com.hrk.myfinance.data.local.entity.TransactionEntity
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
@@ -27,6 +28,7 @@ data class PortfolioHoldingRow(
     val totalPnl: Double,
     val totalPnlPct: Double,
     val xirr: Double?,
+    val classification: String = "",
 )
 
 data class PortfolioSummaryTotals(
@@ -37,6 +39,7 @@ data class PortfolioSummaryTotals(
     val totalPnl: Double,
     val totalPnlPct: Double,
     val xirr: Double?,
+    val classification: String = "",
 )
 
 data class AllocationSlice(
@@ -126,7 +129,14 @@ data class DrillDownHoldingRow(
     val unrealisedGain: Double,
     val unrealisedPercent: Double,
     val xirr: Double?,
+    val classification: String = "",
 )
+
+enum class PortfolioGroupBy(val label: String) {
+    ASSET_CLASS("Asset Class"),
+    BROKER_ACCOUNT("Broker / Account"),
+    INDEX_CATEGORY("Index Category"),
+}
 
 data class MemberAnalyticsShare(
     val memberId: String,
@@ -135,6 +145,15 @@ data class MemberAnalyticsShare(
     val totalPnl: Double,
     val totalPnlPct: Double,
     val sharePct: Double,
+)
+
+data class HoldingTransactionItem(
+    val id: String,
+    val isoDate: String,
+    val formattedDate: String,
+    val action: String,
+    val qtyText: String,
+    val priceText: String,
 )
 
 data class AnalyticsSummary(
@@ -281,6 +300,7 @@ object PortfolioCalculator {
             totalPnl = MoneyMath.fromPaise(pnlPaise),
             totalPnlPct = pct(pnlPaise, costPaise),
             xirr = aggXirr,
+            classification = first.classification.trim(),
         )
     }
 
@@ -304,7 +324,10 @@ object PortfolioCalculator {
         if (totalPaise <= 0L) return emptyList()
 
         return groupedPaise.entries
-            .sortedByDescending { it.value }
+            .sortedWith(
+                compareBy<Map.Entry<String, Long>> { assetClassOrder(it.key) }
+                    .thenByDescending { it.value },
+            )
             .map { (assetClass, paise) ->
                 AllocationSlice(
                     groupKey = assetClass,
@@ -360,7 +383,20 @@ object PortfolioCalculator {
                     holdings = items.sortedByDescending { it.marketValue },
                 )
             }
-            .sortedByDescending { it.totalMarketValue }
+            .sortedWith(
+                compareBy<AssetGroupBucket> { assetClassOrder(it.groupKey) }
+                    .thenByDescending { it.totalMarketValue },
+            )
+    }
+
+    fun assetClassOrder(assetClass: String): Int = when (assetClass) {
+        "Equity" -> 0
+        "Mutual Funds" -> 1
+        "Fixed Deposits" -> 2
+        "Index Funds" -> 3
+        "Bonds" -> 4
+        "Sovereign Gold Bonds" -> 5
+        else -> 6
     }
 
     fun formatIndianInr(
@@ -492,6 +528,7 @@ object PortfolioCalculator {
                         unrealisedGain = MoneyMath.fromPaise(unrealisedPaise),
                         unrealisedPercent = pct(unrealisedPaise, costPaise),
                         xirr = aggXirr,
+                        classification = primary.classification.trim(),
                     )
                 }
         } else {
@@ -529,6 +566,7 @@ object PortfolioCalculator {
                         unrealisedGain = MoneyMath.fromPaise(unrealisedPaise),
                         unrealisedPercent = pct(unrealisedPaise, costPaise),
                         xirr = h.xirr,
+                        classification = h.classification.trim(),
                     )
                 }
         }
@@ -563,12 +601,17 @@ object PortfolioCalculator {
                     r.member.lowercase(Locale.ROOT).contains(q)
             }
         }
-        return when (sortOption) {
-            HoldingSortOption.VALUE_DESC -> searched.sortedByDescending { it.marketValue }
-            HoldingSortOption.GAIN_DESC -> searched.sortedByDescending { it.totalPnl }
-            HoldingSortOption.DAY_CHANGE_DESC -> searched.sortedByDescending { it.dayGain }
-            HoldingSortOption.NAME_ASC -> searched.sortedBy { it.shortName.ifBlank { it.security }.lowercase(Locale.ROOT) }
+        val comparator: Comparator<PortfolioHoldingRow> = when (sortOption) {
+            HoldingSortOption.VALUE_DESC -> compareBy<PortfolioHoldingRow> { assetClassOrder(it.assetClass) }
+                .thenByDescending { it.marketValue }
+            HoldingSortOption.GAIN_DESC -> compareBy<PortfolioHoldingRow> { assetClassOrder(it.assetClass) }
+                .thenByDescending { it.totalPnl }
+            HoldingSortOption.DAY_CHANGE_DESC -> compareBy<PortfolioHoldingRow> { assetClassOrder(it.assetClass) }
+                .thenByDescending { it.dayGain }
+            HoldingSortOption.NAME_ASC -> compareBy<PortfolioHoldingRow> { assetClassOrder(it.assetClass) }
+                .thenBy { it.shortName.ifBlank { it.security }.lowercase(Locale.ROOT) }
         }
+        return searched.sortedWith(comparator)
     }
 
     fun computeAnalyticsSummary(holdings: List<PortfolioHoldingEntity>): AnalyticsSummary {
@@ -637,6 +680,69 @@ object PortfolioCalculator {
         } else {
             String.format(Locale.US, "%.2f", safe)
         }
+    }
+
+    fun extractHoldingTransactions(
+        row: DrillDownHoldingRow,
+        groupHoldings: List<PortfolioHoldingEntity>,
+        transactions: List<TransactionEntity>,
+    ): List<HoldingTransactionItem> {
+        val baseSym = row.symbol
+            .substringAfter(':')
+            .substringBefore('.')
+            .trim()
+            .lowercase(Locale.ROOT)
+        val nameLower = row.instrumentName.trim().lowercase(Locale.ROOT)
+        val matchingAccountIds = groupHoldings
+            .filter { h ->
+                h.security.trim().equals(row.instrumentName, ignoreCase = true) ||
+                    (baseSym.isNotEmpty() && h.symbol.lowercase(Locale.ROOT).contains(baseSym))
+            }
+            .map { it.accountId }
+            .toSet()
+
+        val qtyPriceRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:shares?|units?|qty)?\s*@\s*₹?\s*(\d+(?:\.\d+)?)""", RegexOption.IGNORE_CASE)
+
+        return transactions
+            .asSequence()
+            .filter { t -> !t.isPendingDelete }
+            .filter { t ->
+                val accountMatch = matchingAccountIds.isEmpty() || t.accountId in matchingAccountIds
+                val haystack = "${t.payee} ${t.memo} ${t.category}".lowercase(Locale.ROOT)
+                val symMatch = baseSym.length >= 2 && haystack.contains(baseSym)
+                val nameMatch = nameLower.length >= 3 && haystack.contains(nameLower)
+                accountMatch && (symMatch || nameMatch)
+            }
+            .sortedByDescending { it.date }
+            .take(8)
+            .map { t ->
+                val action = when {
+                    t.memo.contains("sell", ignoreCase = true) -> "Sell"
+                    t.memo.contains("buy", ignoreCase = true) -> "Buy"
+                    t.amount > 0.0 -> "Sell"
+                    else -> "Buy"
+                }
+                val m = qtyPriceRegex.find(t.memo)
+                val qtyStr = m?.groupValues?.getOrNull(1) ?: "—"
+                val priceStr = m?.groupValues?.getOrNull(2)?.toDoubleOrNull()?.let {
+                    formatIndianInr(it, withDecimals = true)
+                } ?: formatIndianInr(abs(t.amount), withDecimals = true)
+
+                HoldingTransactionItem(
+                    id = t.localId,
+                    isoDate = t.date,
+                    formattedDate = formatIsoToDdMmYyyy(t.date),
+                    action = action,
+                    qtyText = qtyStr,
+                    priceText = priceStr,
+                )
+            }
+            .toList()
+    }
+
+    private fun formatIsoToDdMmYyyy(iso: String): String {
+        val parts = iso.trim().split("-")
+        return if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else iso
     }
 
     private fun groupIndianDigits(digits: String): String {

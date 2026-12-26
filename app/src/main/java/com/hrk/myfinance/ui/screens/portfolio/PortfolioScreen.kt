@@ -1,5 +1,7 @@
 package com.hrk.myfinance.ui.screens.portfolio
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -34,14 +36,20 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -62,19 +70,23 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.NumberFormat
 import com.hrk.myfinance.AppContainer
 import com.hrk.myfinance.data.local.entity.MarketIndexEntity
 import com.hrk.myfinance.data.local.entity.SyncQueueEntity
+import com.hrk.myfinance.data.repository.BhavcopyUploadOutcome
 import com.hrk.myfinance.domain.AllocationSlice
 import com.hrk.myfinance.domain.AssetGroupBucket
 import com.hrk.myfinance.domain.MemberInvestmentChip
 import com.hrk.myfinance.domain.PortfolioCalculator
 import com.hrk.myfinance.domain.PortfolioSummaryTotals
+import com.hrk.myfinance.sync.SyncScheduler
 import com.hrk.myfinance.ui.components.AllocationDonutChartSection
 import com.hrk.myfinance.ui.components.PortfolioLoadingSkeleton
 import com.hrk.myfinance.ui.components.assetClassAccentColor
@@ -111,6 +123,7 @@ fun PortfolioScreen(
     isOnline: Boolean,
     queueItems: List<SyncQueueEntity> = emptyList(),
     onOpenSyncQueue: () -> Unit = {},
+    onOpenFullLedger: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     MaterialTheme(
@@ -121,6 +134,7 @@ fun PortfolioScreen(
             container = container,
             dbName = dbName,
             isOnline = isOnline,
+            onOpenFullLedger = onOpenFullLedger,
             modifier = modifier,
         )
     }
@@ -132,14 +146,25 @@ private fun PortfolioScreenContent(
     container: AppContainer,
     dbName: String,
     isOnline: Boolean,
+    onOpenFullLedger: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = rememberPortfolioPalette()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val holdings by container.portfolioRepository.observeHoldings(dbName).collectAsState(initial = emptyList())
-    val indices by container.portfolioRepository.observeIndices(dbName).collectAsState(initial = emptyList())
+    val rawIndices by container.portfolioRepository.observeIndices(dbName).collectAsState(initial = emptyList())
+    val indices = remember(rawIndices) {
+        val order = listOf("NIFTY 50", "SENSEX", "NIFTY MIDCAP 100", "NIFTY SMALLCAP 100")
+        rawIndices.sortedBy { item ->
+            val pos = order.indexOf(item.label)
+            if (pos >= 0) pos else Int.MAX_VALUE
+        }
+    }
     val serverXirr by container.portfolioRepository.observePortfolioXirr(dbName).collectAsState(initial = null)
+    val allDbTxns by container.financeRepository.observeAllTransactions(dbName).collectAsState(initial = emptyList())
 
     var subTab by rememberSaveable { mutableStateOf(PortfolioSubTab.OVERVIEW) }
     var activeDetailGroup by rememberSaveable { mutableStateOf<String?>(null) }
@@ -147,8 +172,49 @@ private fun PortfolioScreenContent(
     var memberFilter by remember { mutableStateOf("ALL") }
     var selectedTimeframe by remember { mutableStateOf(HeroTimeframe.ALL) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var isUploadingBhavcopy by remember { mutableStateOf(false) }
     var refreshError by remember { mutableStateOf<String?>(null) }
     var selectedIndexPos by remember { mutableIntStateOf(0) }
+
+    val bhavcopyLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isUploadingBhavcopy = true
+            val stagedRes = container.bhavcopyRepository.stageBhavcopyUri(dbName, uri)
+            stagedRes.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Unable to read Bhavcopy file")
+            }.onSuccess { staged ->
+                when (val outcome = container.bhavcopyRepository.uploadOrQueueBhavcopy(dbName, staged, isOnline)) {
+                    is BhavcopyUploadOutcome.Uploaded -> {
+                        val dateNote = outcome.tradeDate?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                        snackbarHostState.showSnackbar("Bhavcopy applied: ${outcome.updatedCount} symbols updated$dateNote")
+                    }
+                    is BhavcopyUploadOutcome.Queued -> {
+                        SyncScheduler.enqueueSync(context)
+                        snackbarHostState.showSnackbar(outcome.message)
+                    }
+                    is BhavcopyUploadOutcome.Failed -> {
+                        snackbarHostState.showSnackbar(outcome.message)
+                    }
+                }
+            }
+            isUploadingBhavcopy = false
+        }
+    }
+
+    val launchBhavcopyPicker: () -> Unit = {
+        bhavcopyLauncher.launch(
+            arrayOf(
+                "text/csv",
+                "text/comma-separated-values",
+                "application/csv",
+                "application/zip",
+                "*/*",
+            ),
+        )
+    }
 
     LaunchedEffect(dbName, isOnline) {
         if (isOnline && holdings.isEmpty()) {
@@ -207,6 +273,28 @@ private fun PortfolioScreenContent(
         }
     }
 
+    val triggerEquityNseMcpRefresh: () -> Unit = {
+        scope.launch {
+            isRefreshing = true
+            refreshError = null
+            if (isOnline) {
+                val res = container.portfolioRepository.refreshEquityNseMcp(dbName)
+                res.onSuccess {
+                    snackbarHostState.showSnackbar("NSE Live MCP prices refreshed")
+                }.onFailure { err ->
+                    val msg = err.message ?: "NSE Live MCP refresh failed"
+                    refreshError = msg
+                    snackbarHostState.showSnackbar(msg)
+                }
+            } else {
+                val msg = "Offline — cannot refresh NSE Live MCP prices"
+                refreshError = msg
+                snackbarHostState.showSnackbar(msg)
+            }
+            isRefreshing = false
+        }
+    }
+
     if (activeDetailGroup != null) {
         val memberFilteredHoldings = remember(holdings, memberFilter) {
             if (memberFilter == "ALL") {
@@ -215,53 +303,90 @@ private fun PortfolioScreenContent(
                 holdings.filter { it.member.trim().ifEmpty { "Unassigned" } == memberFilter }
             }
         }
-        PortfolioGroupDetailScreen(
-            assetGroup = activeDetailGroup!!,
-            groupTitle = activeDetailGroup!!,
-            holdings = memberFilteredHoldings,
-            isLiveUpdating = isRefreshing,
-            onTriggerLiveUpdate = triggerLivePriceRefresh,
-            onNavigateBack = { activeDetailGroup = null },
-            palette = palette,
-            modifier = modifier,
-        )
+        Box(modifier = modifier.fillMaxSize()) {
+            val availableGroups = remember(memberFilteredHoldings) {
+                PortfolioCalculator.computeAssetGroups(
+                    PortfolioCalculator.compute(
+                        holdings = memberFilteredHoldings,
+                        isSummaryMode = false,
+                    ).second,
+                ).map { it.groupKey }
+            }
+            PortfolioGroupDetailScreen(
+                assetGroup = activeDetailGroup!!,
+                groupTitle = activeDetailGroup!!,
+                holdings = memberFilteredHoldings,
+                availableGroups = availableGroups,
+                onSelectGroup = { activeDetailGroup = it },
+                dbName = dbName,
+                isOnline = isOnline,
+                transactions = allDbTxns,
+                isLiveUpdating = isRefreshing,
+                onTriggerLiveUpdate = if (activeDetailGroup == "Equity") triggerEquityNseMcpRefresh else triggerLivePriceRefresh,
+                onNavigateBack = { activeDetailGroup = null },
+                palette = palette,
+                isUploadingBhavcopy = isUploadingBhavcopy,
+                onUploadBhavcopyClick = launchBhavcopyPicker,
+                onOpenFullLedger = onOpenFullLedger,
+                onLoadHoldingHistory = { row, selectedAccName ->
+                    val accountId = selectedAccName?.let { name ->
+                        memberFilteredHoldings.firstOrNull { it.accountName == name }?.accountId
+                    }
+                    container.portfolioRepository.getSecurityHistory(
+                        dbName = dbName,
+                        security = row.instrumentName,
+                        accountId = accountId,
+                        isOnline = isOnline,
+                    )
+                },
+                onShowMessage = { msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
         return
     }
 
     val isFiltered = memberFilter != "ALL" || selectedAssetClass != null
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.screenBg),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 720.dp)
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .fillMaxSize()
+                .background(palette.screenBg),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            PortfolioTopHeader(
-                isOnline = isOnline,
-                isRefreshing = isRefreshing,
-                indices = indices,
-                selectedIndexPos = selectedIndexPos,
-                onSelectIndex = { selectedIndexPos = it },
-                onRefreshClick = triggerLivePriceRefresh,
-                palette = palette,
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PortfolioTopHeader(
+                    isOnline = isOnline,
+                    isRefreshing = isRefreshing,
+                    indices = indices,
+                    selectedIndexPos = selectedIndexPos,
+                    onSelectIndex = { selectedIndexPos = it },
+                    onRefreshClick = triggerLivePriceRefresh,
+                    palette = palette,
+                )
 
-            PortfolioControlsRow(
-                activeTab = subTab,
-                onSelectTab = { subTab = it },
-                memberChips = memberChips,
-                selectedMember = memberFilter,
-                onSelectMember = { memberFilter = it },
-                palette = palette,
-            )
-        }
+                PortfolioControlsRow(
+                    activeTab = subTab,
+                    onSelectTab = { subTab = it },
+                    memberChips = memberChips,
+                    selectedMember = memberFilter,
+                    onSelectMember = { memberFilter = it },
+                    palette = palette,
+                )
+            }
 
         when (subTab) {
             PortfolioSubTab.OVERVIEW -> {
@@ -284,8 +409,8 @@ private fun PortfolioScreenContent(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .widthIn(max = 720.dp),
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 if (!refreshError.isNullOrBlank()) {
                                     item(key = "error_banner") {
@@ -464,6 +589,11 @@ private fun PortfolioScreenContent(
                 )
             }
         }
+        }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }
 
@@ -489,6 +619,13 @@ private fun PortfolioTopHeader(
     )
 
     var indexMenuExpanded by remember { mutableStateOf(false) }
+
+    val indexNumberFormatter = remember {
+        NumberFormat.getNumberInstance(Locale.US).apply {
+            minimumFractionDigits = 1
+            maximumFractionDigits = 1
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -537,92 +674,173 @@ private fun PortfolioTopHeader(
             }
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (indices.isNotEmpty()) {
-                val activeIdx = indices[selectedIndexPos.coerceIn(0, indices.lastIndex)]
-                val activePct = indexPctChange(activeIdx)
-                val idxColor = if (activePct >= 0) palette.positiveText else palette.negativeText
-                Box {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = palette.cardBg,
-                        border = BorderStroke(1.dp, palette.subtleBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable { indexMenuExpanded = true },
+        if (indices.isNotEmpty()) {
+            Box(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFF111827),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { indexMenuExpanded = !indexMenuExpanded },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        Text(
+                            text = "Index",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = if (indexMenuExpanded) {
+                                Icons.Rounded.KeyboardArrowUp
+                            } else {
+                                Icons.Rounded.KeyboardArrowDown
+                            },
+                            contentDescription = "Market indices",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = indexMenuExpanded,
+                    onDismissRequest = { indexMenuExpanded = false },
+                    containerColor = palette.cardBg,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, palette.subtleBorder),
+                    modifier = Modifier.widthIn(min = 320.dp),
+                ) {
+                    indices.forEachIndexed { idx, item ->
+                        val chg = item.change
+                        val itemPct = indexPctChange(item)
+                        val isUp = (chg ?: 0.0) >= 0.0
+                        val itemColor = if (isUp) palette.positiveText else palette.negativeText
+                        val arrow = if (isUp) "▲" else "▼"
+                        val changeText = if (chg != null) {
+                            val sign = if (chg > 0.0) "+" else ""
+                            "$arrow $sign${String.format(Locale.US, "%.2f", chg)} (${PortfolioCalculator.formatPercent(itemPct)})"
+                        } else {
+                            "--"
+                        }
                         Row(
-                            modifier = Modifier.padding(start = 9.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectIndex(idx)
+                                    indexMenuExpanded = false
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = activeIdx.label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                text = item.label,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                ),
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = indexNumberFormatter.format(item.value),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = JetBrainsMono,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    fontFeatureSettings = "tnum",
+                                ),
                                 color = palette.textPrimary,
                                 maxLines = 1,
                             )
                             Text(
-                                text = String.format(Locale.US, "%.0f", activeIdx.value),
-                                style = MaterialTheme.typography.labelSmall.copy(
+                                text = changeText,
+                                style = MaterialTheme.typography.bodySmall.copy(
                                     fontFamily = JetBrainsMono,
                                     fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    fontFeatureSettings = "tnum",
                                 ),
-                                color = palette.textSecondary,
+                                color = if (chg != null) itemColor else palette.textMuted,
+                                maxLines = 1,
                             )
-                            Text(
-                                text = PortfolioCalculator.formatPercent(activePct),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = JetBrainsMono,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = idxColor,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowDropDown,
-                                contentDescription = "Select index",
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(16.dp),
+                        }
+                        if (idx < indices.lastIndex) {
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = palette.subtleBorder.copy(alpha = 0.65f),
                             )
                         }
                     }
 
-                    DropdownMenu(
-                        expanded = indexMenuExpanded,
-                        onDismissRequest = { indexMenuExpanded = false },
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = palette.subtleBorder,
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.screenBg.copy(alpha = 0.55f))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        indices.forEachIndexed { idx, item ->
-                            val itemPct = indexPctChange(item)
-                            val itemColor = if (itemPct >= 0) palette.positiveText else palette.negativeText
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text("${item.label} (${String.format(Locale.US, "%.2f", item.value)})")
-                                        Spacer(Modifier.width(12.dp))
-                                        Text(
-                                            text = PortfolioCalculator.formatPercent(itemPct),
-                                            color = itemColor,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                },
-                                onClick = {
-                                    onSelectIndex(idx)
+                        Text(
+                            text = "NSE MCP • BSE/MC",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.sp,
+                            ),
+                            color = palette.textMuted,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
                                     indexMenuExpanded = false
-                                },
+                                    onRefreshClick()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh indices",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "Refresh",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                ),
+                                color = palette.textPrimary,
                             )
                         }
                     }
                 }
             }
+        }
 
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
             Surface(
                 shape = CircleShape,
                 color = palette.cardBg,
@@ -823,9 +1041,9 @@ private fun HeroInvestmentCard(
                         colors = listOf(Color(0xFF065F46), Color(0xFF059669)),
                     ),
                 )
-                .padding(18.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -858,7 +1076,11 @@ private fun HeroInvestmentCard(
 
                 Text(
                     text = PortfolioCalculator.formatIndianInr(summary.currentValue, withDecimals = true),
-                    style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.displayMedium.copy(
+                        fontSize = 26.sp,
+                        lineHeight = 32.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
                     color = Color.White,
                 )
 
@@ -920,31 +1142,31 @@ private fun HeroInvestmentCard(
                             fontWeight = FontWeight.Bold,
                         ),
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black.copy(alpha = 0.18f))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     HeroTimeframe.entries.forEach { tf ->
                         val selected = selectedTimeframe == tf
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(
                                     if (selected) Color.White else Color.Transparent,
                                 )
                                 .clickable(enabled = tf.supported) {
                                     onSelectTimeframe(tf)
                                 }
-                                .padding(vertical = 6.dp),
+                                .padding(vertical = 5.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(

@@ -10,6 +10,7 @@ data class AccountsNetWorthSummary(
     val totalNetWorth: Double,
     val cashTotal: Double,
     val savingsTotal: Double,
+    val otherTotal: Double = 0.0,
     val breakdownText: String,
     val latestUpdatedAt: Long?,
 )
@@ -74,6 +75,7 @@ object AccountsSummaryCalculator {
             totalNetWorth = MoneyMath.fromPaise(totalPaise),
             cashTotal = MoneyMath.fromPaise(cashPaise),
             savingsTotal = MoneyMath.fromPaise(savingsPaise),
+            otherTotal = MoneyMath.fromPaise(otherPaise),
             breakdownText = if (parts.isEmpty()) "No accounts" else parts.joinToString(" • "),
             latestUpdatedAt = latestUpdatedAt,
         )

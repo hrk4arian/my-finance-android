@@ -2,5 +2,6 @@
 <paths>
     <files-path name="cached_pdfs" path="pdfs/" />
     <files-path name="receipts" path="receipts/" />
+    <files-path name="attachment_files" path="attachment_files/" />
     <cache-path name="share_cache" path="." />
 </paths>

@@ -1,12 +1,16 @@
 package com.hrk.myfinance.data.remote
 
+import com.hrk.myfinance.data.remote.dto.AccountAttachmentDto
 import com.hrk.myfinance.data.remote.dto.AccountDto
 import com.hrk.myfinance.data.remote.dto.AttachFileResponse
+import com.hrk.myfinance.data.remote.dto.BhavcopyUploadResponse
 import com.hrk.myfinance.data.remote.dto.CategoryDto
 import com.hrk.myfinance.data.remote.dto.ConsolidatedPortfolioResponse
 import com.hrk.myfinance.data.remote.dto.CurrencyDto
 import com.hrk.myfinance.data.remote.dto.DeviceVerifyResponse
 import com.hrk.myfinance.data.remote.dto.HealthResponse
+import com.hrk.myfinance.data.remote.dto.InvestmentCreateRequest
+import com.hrk.myfinance.data.remote.dto.InvestmentHistoryDto
 import com.hrk.myfinance.data.remote.dto.LedgerReportRowDto
 import com.hrk.myfinance.data.remote.dto.LivePriceDto
 import com.hrk.myfinance.data.remote.dto.MarketIndicesResponse
@@ -30,6 +34,8 @@ import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
+import retrofit2.http.Streaming
+import retrofit2.http.Url
 
 interface FinanceApiService {
 
@@ -168,5 +174,57 @@ interface FinanceApiService {
     @POST("/investments/refresh-prices")
     suspend fun refreshAmfiPrices(
         @Header("X-Database-Name") dbName: String,
+    ): Response<ResponseBody>
+
+    @POST("/market-prices/sync-screener")
+    suspend fun syncScreenerNseMcp(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<ResponseBody>
+
+    @GET("/investments/history/{security}")
+    suspend fun getSecurityHistory(
+        @Header("X-Database-Name") dbName: String,
+        @Path(value = "security", encoded = false) security: String,
+        @Query("account_id") accountId: Long? = null,
+    ): Response<List<InvestmentHistoryDto>>
+
+    @GET("/investments/{accountId}")
+    suspend fun getAccountInvestments(
+        @Header("X-Database-Name") dbName: String,
+        @Path("accountId") accountId: Long,
+    ): Response<List<InvestmentHistoryDto>>
+
+    @Multipart
+    @POST("/bhavcopy-upload")
+    suspend fun uploadBhavcopy(
+        @Header("X-Database-Name") dbName: String,
+        @Part file: MultipartBody.Part,
+    ): Response<BhavcopyUploadResponse>
+
+    @GET("/accounts/{accountId}/attachments")
+    suspend fun getAccountAttachments(
+        @Header("X-Database-Name") dbName: String,
+        @Path("accountId") accountId: Long,
+    ): Response<List<AccountAttachmentDto>>
+
+    @Multipart
+    @POST("/accounts/{accountId}/attachments")
+    suspend fun uploadAccountAttachment(
+        @Header("X-Database-Name") dbName: String,
+        @Path("accountId") accountId: Long,
+        @Part file: MultipartBody.Part,
+    ): Response<StatusResponse>
+
+    @POST("/investments")
+    suspend fun createInvestment(
+        @Header("X-Database-Name") dbName: String,
+        @Body body: InvestmentCreateRequest,
+    ): Response<StatusResponse>
+
+    @Streaming
+    @GET
+    suspend fun downloadFileByUrl(
+        @Header("X-Database-Name") dbName: String,
+        @Url url: String,
     ): Response<ResponseBody>
 }

@@ -7,6 +7,7 @@ import com.hrk.myfinance.data.local.entity.SyncQueueEntity
 import com.hrk.myfinance.data.local.entity.SyncStatus
 import com.hrk.myfinance.data.remote.FinanceApiService
 import com.hrk.myfinance.data.remote.dto.AttachmentDto
+import com.hrk.myfinance.data.remote.dto.InvestmentCreateRequest
 import com.hrk.myfinance.data.remote.dto.QueuedTransactionPayload
 import com.hrk.myfinance.data.remote.dto.TransactionCreateRequest
 import com.squareup.moshi.Moshi
@@ -30,10 +31,12 @@ class SyncRepository(
     private val db: AppDatabase,
     private val api: FinanceApiService,
     private val moshi: Moshi,
+    private val portfolioRepository: PortfolioRepository? = null,
 ) {
     private val queueDao = db.syncQueueDao()
     private val txnDao = db.transactionDao()
     private val payloadAdapter = moshi.adapter(QueuedTransactionPayload::class.java)
+    private val investmentPayloadAdapter = moshi.adapter(InvestmentCreateRequest::class.java)
     private val attachmentListAdapter = moshi.adapter<List<AttachmentDto>>(
         Types.newParameterizedType(List::class.java, AttachmentDto::class.java),
     )
@@ -55,8 +58,12 @@ class SyncRepository(
 
     suspend fun discardItem(id: Long) {
         val item = queueDao.getById(id) ?: return
+        if (item.operationType == SyncOpType.UPLOAD_BHAVCOPY) {
+            val payload = runCatching { payloadAdapter.fromJson(item.payloadJson) }.getOrNull()
+            payload?.localBhavcopyPath?.let { path -> runCatching { File(path).delete() } }
+        }
         queueDao.deleteById(id)
-        if (item.operationType != SyncOpType.UPLOAD_RECEIPT) {
+        if (item.operationType != SyncOpType.UPLOAD_RECEIPT && item.operationType != SyncOpType.UPLOAD_BHAVCOPY) {
             txnDao.updateSyncStateByClientUuid(item.clientUuid, SyncStatus.FAILED, "Discarded from sync queue")
         }
     }
@@ -149,11 +156,36 @@ class SyncRepository(
     }
 
     private suspend fun processSingleItem(item: SyncQueueEntity): ItemResult {
+        val isNonIdempotentCreate = item.operationType == SyncOpType.CREATE_SINGLE ||
+            item.operationType == SyncOpType.CREATE_SPLIT_GROUP ||
+            item.operationType == SyncOpType.CREATE_INVESTMENT ||
+            item.operationType == SyncOpType.UPLOAD_BHAVCOPY
+
+        if (item.operationType == SyncOpType.CREATE_INVESTMENT) {
+            val invReq = investmentPayloadAdapter.fromJson(item.payloadJson)
+                ?: return ItemResult.PermanentFailure("Corrupt investment queue payload")
+            return try {
+                val res = api.createInvestment(item.targetDb, invReq)
+                if (!res.isSuccessful) {
+                    classifyHttpError(res.code(), res.errorBody()?.string())
+                } else {
+                    txnDao.deleteByClientUuid(item.clientUuid)
+                    portfolioRepository?.refreshPortfolio(item.targetDb)
+                    ItemResult.Success
+                }
+            } catch (ste: SocketTimeoutException) {
+                ItemResult.NeedsVerify(
+                    "Request timed out after send (${ste.message ?: "SocketTimeoutException"}). Verify on server before retrying to prevent duplicates.",
+                )
+            } catch (ioe: IOException) {
+                ItemResult.TransientFailure("Network error: ${ioe.message ?: ioe.javaClass.simpleName}")
+            } catch (t: Throwable) {
+                ItemResult.PermanentFailure("Unexpected error: ${t.message ?: t.javaClass.simpleName}")
+            }
+        }
+
         val payload = payloadAdapter.fromJson(item.payloadJson)
             ?: return ItemResult.PermanentFailure("Corrupt queue payload")
-
-        val isNonIdempotentCreate = item.operationType == SyncOpType.CREATE_SINGLE ||
-            item.operationType == SyncOpType.CREATE_SPLIT_GROUP
 
         return try {
             when (item.operationType) {
@@ -164,6 +196,7 @@ class SyncRepository(
                 SyncOpType.UPDATE_SPLIT_GROUP -> syncSplitGroup(item, payload)
                 SyncOpType.DELETE_SPLIT_GROUP -> syncDeleteSplitGroup(item, payload)
                 SyncOpType.UPLOAD_RECEIPT -> syncUploadReceipt(item, payload)
+                SyncOpType.UPLOAD_BHAVCOPY -> syncUploadBhavcopy(item, payload)
                 else -> ItemResult.PermanentFailure("Unknown operation: ${item.operationType}")
             }
         } catch (ste: SocketTimeoutException) {
@@ -458,6 +491,36 @@ class SyncRepository(
             }
             if (updated.isNotEmpty()) txnDao.upsertAll(updated)
         }
+        return ItemResult.Success
+    }
+
+    private suspend fun syncUploadBhavcopy(
+        item: SyncQueueEntity,
+        payload: QueuedTransactionPayload,
+    ): ItemResult {
+        val localPath = payload.localBhavcopyPath
+            ?: return ItemResult.PermanentFailure("Missing localBhavcopyPath")
+        val file = File(localPath)
+        if (!file.exists()) {
+            return ItemResult.PermanentFailure("Staged bhavcopy file missing: ${file.name}")
+        }
+
+        val mime = payload.bhavcopyMimeType ?: "text/csv"
+        val origName = payload.bhavcopyFileName ?: file.name
+        val reqBody = file.asRequestBody(mime.toMediaTypeOrNull())
+        val part = MultipartBody.Part.createFormData("file", origName, reqBody)
+
+        val res = api.uploadBhavcopy(item.targetDb, part)
+        if (!res.isSuccessful) {
+            return classifyHttpError(res.code(), res.errorBody()?.string())
+        }
+        val body = res.body()
+        if (body?.success != true) {
+            return ItemResult.PermanentFailure(body?.message ?: body?.error ?: "Bhavcopy upload rejected by server")
+        }
+
+        runCatching { portfolioRepository?.refreshPortfolio(item.targetDb) }
+        runCatching { file.delete() }
         return ItemResult.Success
     }
 

@@ -140,6 +140,32 @@ interface FinanceApiService {
         @Query("view_mode") viewMode: String = "net_expense",
     ): Response<ResponseBody>
 
+    @GET("/reports/balance-sheet/pdf")
+    suspend fun downloadBalanceSheetPdf(
+        @Header("X-Database-Name") dbName: String,
+        @Query("as_of_date") asOfDate: String? = null,
+        @Query("valuation") valuation: String = "market",
+    ): Response<ResponseBody>
+
+    @GET("/reports/pnl/pdf")
+    suspend fun downloadPnlPdf(
+        @Header("X-Database-Name") dbName: String,
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null,
+        @Query("tag") tag: String? = null,
+    ): Response<ResponseBody>
+
+    @GET("/reports/income-expense/pdf")
+    suspend fun downloadIncomeExpensePdf(
+        @Header("X-Database-Name") dbName: String,
+        @Query("start_date") startDate: String? = null,
+        @Query("end_date") endDate: String? = null,
+        @Query("member") member: String? = null,
+        @Query("report_type") reportType: String = "all",
+        @Query("group_by") groupBy: String = "category",
+        @Query("include_splits") includeSplits: Boolean = false,
+    ): Response<ResponseBody>
+
     @GET("/reports/banking-register/pdf")
     suspend fun downloadBankingRegisterPdf(
         @Header("X-Database-Name") dbName: String,
@@ -227,5 +253,18 @@ interface FinanceApiService {
         @Header("X-Database-Name") dbName: String,
         @Url url: String,
         @Header("If-None-Match") ifNoneMatch: String? = null,
+    ): Response<ResponseBody>
+
+    @GET("/api/converters")
+    suspend fun listConverters(
+        @Header("X-Database-Name") dbName: String,
+    ): Response<ResponseBody>
+
+    @Multipart
+    @POST("/api/parse-custom-script")
+    suspend fun parseCustomScript(
+        @Header("X-Database-Name") dbName: String,
+        @Part("converter_name") converterName: RequestBody,
+        @Part pdfFile: MultipartBody.Part,
     ): Response<ResponseBody>
 }

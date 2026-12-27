@@ -85,4 +85,71 @@ class PayeeHistoryResolverTest {
         assertEquals("[ICICI]", res.category)
         assertEquals("5000.00", res.amountText)
     }
+
+    @Test
+    fun getRecentPayeeHistory_reconstructsSplitLinesAndSingleFallback() {
+        val txns = listOf(
+            TransactionEntity(
+                localId = "s1",
+                dbName = "db",
+                serverId = 100L,
+                clientUuid = "u100",
+                accountId = 1L,
+                date = "2026-12-22",
+                payee = "Amazon",
+                category = "Electronics",
+                tag = "Tech",
+                memo = "[S-XYZ999] Cable",
+                amount = -400.0,
+            ),
+            TransactionEntity(
+                localId = "s2",
+                dbName = "db",
+                serverId = 101L,
+                clientUuid = "u101",
+                accountId = 1L,
+                date = "2026-12-22",
+                payee = "Amazon",
+                category = "Discount",
+                tag = "Tech",
+                memo = "[S-XYZ999] Cashback",
+                amount = 50.0,
+            ),
+            TransactionEntity(
+                localId = "s3",
+                dbName = "db",
+                serverId = 90L,
+                clientUuid = "u90",
+                accountId = 2L,
+                date = "2026-12-10",
+                payee = "Amazon",
+                category = "Books",
+                tag = "Reading",
+                memo = "Kindle",
+                amount = -199.0,
+            ),
+        )
+
+        val history = PayeeHistoryResolver.getRecentPayeeHistory(
+            payeeName = "amazon",
+            activeAccountId = 1L,
+            accounts = accounts,
+            activeTransactions = txns,
+            allTransactions = emptyList(),
+            limit = 3,
+        )
+
+        assertEquals(2, history.size)
+        assertEquals(true, history[0].isSplit)
+        assertEquals(-350.0, history[0].signedAmount, 0.001)
+        assertEquals(2, history[0].splitLines.size)
+        assertEquals("400.00", history[0].splitLines[0].amountText)
+        assertEquals("Cable", history[0].splitLines[0].memo)
+        assertEquals("-50.00", history[0].splitLines[1].amountText)
+
+        assertEquals(false, history[1].isSplit)
+        assertEquals(-199.0, history[1].signedAmount, 0.001)
+        assertEquals(1, history[1].splitLines.size)
+        assertEquals("Books", history[1].splitLines[0].category)
+    }
 }

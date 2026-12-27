@@ -317,34 +317,75 @@ fun AccountsScreen(
 
                     grouped.forEach { (sectionTitle, items) ->
                         item(key = "hdr-$sectionTitle") {
+                            val groupTotalPaise = remember(items, pendingDeltas) {
+                                items.sumOf { acc ->
+                                    val delta = pendingDeltas[acc.id]?.netDelta ?: 0.0
+                                    MoneyMath.toPaise(acc.balance) + MoneyMath.toPaise(delta)
+                                }
+                            }
+                            val groupTotalSymbol = remember(items) {
+                                items.firstOrNull()?.currencySymbol?.takeIf { sym ->
+                                    items.all { it.currencySymbol == sym }
+                                } ?: "₹"
+                            }
+                            val groupTotalText = if (privacyMasked) {
+                                "${groupTotalSymbol}••••••"
+                            } else {
+                                AccountsSummaryCalculator.formatInr(
+                                    amount = MoneyMath.fromPaise(groupTotalPaise),
+                                    symbol = groupTotalSymbol,
+                                )
+                            }
+                            val groupTotalColor = when {
+                                privacyMasked -> palette.textSecondary
+                                groupTotalPaise < 0L -> palette.negative
+                                groupTotalPaise > 0L -> palette.emerald
+                                else -> palette.textSecondary
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 10.dp, bottom = 2.dp),
+                                    .padding(top = 10.dp, bottom = 2.dp, end = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = sectionTitle,
-                                    fontFamily = PlusJakartaSans,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.8.sp,
-                                    color = palette.textSecondary,
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = palette.pillNeutralBg,
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = items.size.toString(),
-                                        fontFamily = JetBrainsMono,
-                                        fontSize = 10.sp,
+                                        text = sectionTitle,
+                                        fontFamily = PlusJakartaSans,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        letterSpacing = 0.8.sp,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = palette.pillNeutralBg,
+                                    ) {
+                                        Text(
+                                            text = items.size.toString(),
+                                            fontFamily = JetBrainsMono,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
                                 }
+                                Text(
+                                    text = groupTotalText,
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = groupTotalColor,
+                                    maxLines = 1,
+                                )
                             }
                         }
 

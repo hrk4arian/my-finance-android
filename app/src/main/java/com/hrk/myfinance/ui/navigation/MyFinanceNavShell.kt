@@ -85,11 +85,14 @@ import com.hrk.myfinance.data.preferences.AppSettings
 import com.hrk.myfinance.sync.SyncScheduler
 import com.hrk.myfinance.ui.components.SyncQueueSheet
 import com.hrk.myfinance.ui.components.SyncStatusChip
+import com.hrk.myfinance.domain.ReportType
 import com.hrk.myfinance.ui.screens.accounts.AccountsScreen
 import com.hrk.myfinance.ui.screens.auth.LoginSettingsScreen
 import com.hrk.myfinance.ui.screens.ledger.LedgerReportScreen
 import com.hrk.myfinance.ui.screens.portfolio.PortfolioScreen
 import com.hrk.myfinance.ui.screens.register.BankingRegisterScreen
+import com.hrk.myfinance.ui.screens.reports.ReportDetailScreen
+import com.hrk.myfinance.ui.screens.reports.ReportsHubScreen
 import com.hrk.myfinance.ui.theme.JetBrainsMono
 import com.hrk.myfinance.ui.theme.PlusJakartaSans
 import kotlinx.coroutines.launch
@@ -104,6 +107,7 @@ sealed class TopRoute(
 ) {
     data object Accounts : TopRoute("accounts", "Accounts", Icons.Rounded.AccountBalance, Icons.Outlined.AccountBalance)
     data object Ledger : TopRoute("ledger", "Ledger", Icons.AutoMirrored.Rounded.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong)
+    data object Reports : TopRoute("reports", "Reports", Icons.AutoMirrored.Rounded.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong)
     data object Portfolio : TopRoute("portfolio", "Portfolio", Icons.Rounded.Assessment, Icons.Outlined.Assessment)
     data object Settings : TopRoute("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
 }
@@ -123,7 +127,7 @@ fun MyFinanceNavShell(container: AppContainer) {
     var showSyncSheet by remember { mutableStateOf(false) }
     var pendingLedgerTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val tabs = listOf(TopRoute.Accounts, TopRoute.Ledger, TopRoute.Portfolio, TopRoute.Settings)
+    val tabs = listOf(TopRoute.Accounts, TopRoute.Reports, TopRoute.Portfolio, TopRoute.Settings)
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val barSurfaceColor = if (isDark) MaterialTheme.colorScheme.surface else Color.White
     val hairlineColor = if (isDark) Color(0xFF232F44) else Color(0xFFB8C7C0)
@@ -284,6 +288,36 @@ fun MyFinanceNavShell(container: AppContainer) {
             composable(TopRoute.Settings.route) {
                 LoginSettingsScreen(container = container, settings = settings)
             }
+            composable("reports") {
+                ReportsHubScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenReport = { type ->
+                        navController.navigate("report/${type.id}") {
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
+            composable(
+                route = "report/{reportId}",
+                arguments = listOf(navArgument("reportId") { type = NavType.StringType }),
+            ) { backStackEntry ->
+                val reportId = backStackEntry.arguments?.getString("reportId").orEmpty()
+                ReportDetailScreen(
+                    container = container,
+                    dbName = settings.activeDb,
+                    reportType = ReportType.fromId(reportId),
+                    onBack = { navController.popBackStack() },
+                    onOpenLedger = { ledgerName, search ->
+                        pendingLedgerTarget = ledgerName to search.orEmpty()
+                        navController.navigate(TopRoute.Ledger.route) {
+                            popUpTo(navController.graph.startDestinationId) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                )
+            }
             }
             }
 
@@ -348,7 +382,8 @@ fun MyFinanceNavShell(container: AppContainer) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 tabs.forEach { tab ->
-                                    val selected = currentRoute == tab.route
+                                    val selected = currentRoute == tab.route ||
+                                        (tab == TopRoute.Reports && (currentRoute.startsWith("report") || currentRoute == TopRoute.Ledger.route))
                                     Surface(
                                         shape = RoundedCornerShape(24.dp),
                                         color = if (selected) Color(0xFF065F46) else Color.Transparent,

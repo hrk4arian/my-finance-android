@@ -36,6 +36,21 @@ data class PayeeAutoFillResult(
     val signedAmount: Double,
 )
 
+data class PayeeHistorySnapshot(
+    val date: String,
+    val accountId: Long,
+    val accountName: String,
+    val payee: String,
+    val category: String,
+    val tag: String,
+    val memo: String,
+    val signedAmount: Double,
+    val splitGroupCode: String?,
+    val isSplit: Boolean,
+    val splitLines: List<SplitLineInput>,
+    val sortOrderKey: Long,
+)
+
 object PayeeHistoryResolver {
     private val SPLIT_TAG_REGEX = Regex("""^(\[S-[A-Za-z0-9]+\])""")
 
@@ -246,5 +261,115 @@ object PayeeHistoryResolver {
             amountText = resolvedAmount,
             signedAmount = histAmt,
         )
+    }
+
+    /**
+     * Queries local Room transactions (offline-first) for a payee's most recent entries,
+     * reconstructing full split lines for [S-XXXX] split groups and single-row fallback for normal entries.
+     */
+    fun getRecentPayeeHistory(
+        payeeName: String,
+        activeAccountId: Long?,
+        accounts: List<AccountEntity>,
+        activeTransactions: List<TransactionEntity>,
+        allTransactions: List<TransactionEntity>,
+        limit: Int = 3,
+    ): List<PayeeHistorySnapshot> {
+        val lower = payeeName.trim().lowercase(Locale.ROOT)
+        if (lower.isEmpty()) return emptyList()
+
+        val accountMap = accounts.associateBy { it.id }
+        val seenIds = HashSet<String>()
+        val matching = (activeTransactions + allTransactions).filter { t ->
+            if (t.isPendingDelete) return@filter false
+            if (t.payee.trim().lowercase(Locale.ROOT) != lower) return@filter false
+            val dedupKey = t.localId.ifBlank { "${t.accountId}:${t.serverId}:${t.date}:${t.amount}:${t.memo}" }
+            seenIds.add(dedupKey)
+        }
+        if (matching.isEmpty()) return emptyList()
+
+        val splitBuckets = LinkedHashMap<String, MutableList<TransactionEntity>>()
+        val singles = mutableListOf<TransactionEntity>()
+        for (t in matching) {
+            val match = SPLIT_TAG_REGEX.find(t.memo.trimStart())
+            if (match != null) {
+                val code = match.groupValues[1].uppercase(Locale.ROOT)
+                val key = "${t.accountId}::${t.date.take(10)}::$code"
+                splitBuckets.getOrPut(key) { mutableListOf() }.add(t)
+            } else {
+                singles.add(t)
+            }
+        }
+
+        val snapshots = mutableListOf<PayeeHistorySnapshot>()
+
+        for ((_, rows) in splitBuckets) {
+            val first = rows.first()
+            val groupSumPaise = rows.sumOf { MoneyMath.toPaise(it.amount) }
+            val isOutflow = groupSumPaise <= 0L
+            val lines = rows.map { sub ->
+                val subPaise = MoneyMath.toPaise(sub.amount)
+                val displayPaise = if (isOutflow) -subPaise else subPaise
+                SplitLineInput(
+                    amountText = String.format(Locale.US, "%.2f", MoneyMath.fromPaise(displayPaise)),
+                    category = sub.category,
+                    tag = sub.tag,
+                    memo = SplitMath.cleanMemo(sub.memo),
+                )
+            }
+            val dominant = rows.maxByOrNull { abs(MoneyMath.toPaise(it.amount)) } ?: first
+            snapshots.add(
+                PayeeHistorySnapshot(
+                    date = first.date.take(10),
+                    accountId = first.accountId,
+                    accountName = accountMap[first.accountId]?.name ?: "Account #${first.accountId}",
+                    payee = first.payee.trim(),
+                    category = dominant.category,
+                    tag = dominant.tag.ifBlank { rows.firstOrNull { it.tag.isNotBlank() }?.tag.orEmpty() },
+                    memo = first.parentMemo?.trim().orEmpty(),
+                    signedAmount = MoneyMath.fromPaise(groupSumPaise),
+                    splitGroupCode = SPLIT_TAG_REGEX.find(first.memo.trimStart())?.groupValues?.getOrNull(1),
+                    isSplit = true,
+                    splitLines = lines,
+                    sortOrderKey = rows.maxOf { it.serverId ?: it.localUpdatedAt },
+                ),
+            )
+        }
+
+        for (t in singles) {
+            val paise = MoneyMath.toPaise(t.amount)
+            val cleanMemo = SplitMath.cleanMemo(t.memo)
+            snapshots.add(
+                PayeeHistorySnapshot(
+                    date = t.date.take(10),
+                    accountId = t.accountId,
+                    accountName = accountMap[t.accountId]?.name ?: "Account #${t.accountId}",
+                    payee = t.payee.trim(),
+                    category = t.category,
+                    tag = t.tag,
+                    memo = cleanMemo,
+                    signedAmount = MoneyMath.fromPaise(paise),
+                    splitGroupCode = null,
+                    isSplit = false,
+                    splitLines = listOf(
+                        SplitLineInput(
+                            amountText = String.format(Locale.US, "%.2f", abs(MoneyMath.fromPaise(paise))),
+                            category = t.category,
+                            tag = t.tag,
+                            memo = cleanMemo,
+                        ),
+                    ),
+                    sortOrderKey = t.serverId ?: t.localUpdatedAt,
+                ),
+            )
+        }
+
+        return snapshots
+            .sortedWith(
+                compareByDescending<PayeeHistorySnapshot> { it.date }
+                    .thenByDescending { if (activeAccountId != null && it.accountId == activeAccountId) 1 else 0 }
+                    .thenByDescending { it.sortOrderKey },
+            )
+            .take(limit)
     }
 }
